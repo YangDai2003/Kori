@@ -1,22 +1,20 @@
 package kmark.parser
 
-import kmark.ExperimentalApi
 import kmark.ast.ASTNode
 import kmark.ast.ASTNodeBuilder
 import kmark.lexer.Compat.assert
 import kmark.lexer.Stack
 import kmark.parser.sequentialparsers.SequentialParser
 
-abstract class TreeBuilder @ExperimentalApi constructor(
+abstract class TreeBuilder(
     protected val nodeBuilder: ASTNodeBuilder,
     protected val cancellationToken: CancellationToken
 ) {
-    @OptIn(ExperimentalApi::class)
+    @Deprecated("Use constructor with CancellationToken")
     constructor(nodeBuilder: ASTNodeBuilder) : this(nodeBuilder, CancellationToken.NonCancellable)
 
-    @OptIn(ExperimentalApi::class)
     fun buildTree(production: List<SequentialParser.Node>): ASTNode {
-        val events = constructEvents(production)
+        val events = constructEvents(production, cancellationToken)
         val markersStack = Stack<Pair<MyEvent, MutableList<MyASTNodeWrapper>>>()
 
         assert(events.isNotEmpty()) { "nonsense" }
@@ -73,9 +71,11 @@ abstract class TreeBuilder @ExperimentalApi constructor(
         currentNodeChildren: MutableList<MyASTNodeWrapper>?
     )
 
-    @OptIn(ExperimentalApi::class)
-    private fun constructEvents(production: List<SequentialParser.Node>): List<MyEvent> {
-        val events = ArrayList<MyEvent>()
+    private fun constructEvents(
+        production: List<SequentialParser.Node>,
+        cancellationToken: CancellationToken
+    ): List<MyEvent> {
+        val events = ArrayList<MyEvent>(production.size * 2)
         for (index in production.indices) {
             cancellationToken.checkCancelled()
             val result = production[index]
@@ -87,7 +87,11 @@ abstract class TreeBuilder @ExperimentalApi constructor(
                 events.add(MyEvent(endTokenId, index, result))
             }
         }
-        events.sort()
+        var comparisons = 0
+        events.sortWith { a, b ->
+            if ((++comparisons and 1023) == 0) cancellationToken.checkCancelled()
+            a.compareTo(b)
+        }
         return events
     }
 

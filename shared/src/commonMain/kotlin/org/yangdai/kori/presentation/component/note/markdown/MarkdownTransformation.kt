@@ -16,20 +16,26 @@ import kmark.ast.ASTNode
 import kmark.flavours.gfm.GFMElementTypes
 import kmark.flavours.gfm.GFMFlavourDescriptor
 import kmark.flavours.gfm.GFMTokenTypes
+import kmark.parser.CancellationToken
 import kmark.parser.MarkdownParser
 import org.yangdai.kori.presentation.theme.linkColor
 
 class MarkdownTransformation : OutputTransformation {
     private val flavor = GFMFlavourDescriptor()
-    private val parser = MarkdownParser(flavor)
+    private val parser = MarkdownParser(flavor, true, CancellationToken.NonCancellable)
 
     override fun TextFieldBuffer.transformOutput() {
         if (originalText.isEmpty()) return
-        val rootNode = parser.buildMarkdownTreeFromString(originalText.toString())
-        visitNode(rootNode)
+        // kmark requires LF endings; parse normalized text, then translate node offsets
+        // back to the original text before applying styles to the editor buffer.
+        val source = MarkdownSource.from(originalText)
+        val rootNode = parser.buildMarkdownTreeFromString(source.text as CharSequence)
+        visitNode(rootNode, source)
     }
 
-    private fun TextFieldBuffer.visitNode(node: ASTNode) {
+    private fun TextFieldBuffer.visitNode(rawNode: ASTNode, source: MarkdownSource) {
+        // Styles are applied to the original (possibly CRLF) text, so map offsets back.
+        val node = rawNode.withOriginalOffsets(source)
         var handleChildrenRecursively = true
 
         when (node.type) {
@@ -72,11 +78,24 @@ class MarkdownTransformation : OutputTransformation {
             }
 
             GFMElementTypes.STRIKETHROUGH -> {
+                val delim = MarkdownFormat.strikeDelimiterLength(node)
+                addStyle(MarkdownFormat.marker, node.startOffset, node.startOffset + delim)
+                addStyle(MarkdownFormat.marker, node.endOffset - delim, node.endOffset)
+                if (node.endOffset > node.startOffset + delim * 2) { //确保中间有文本
+                    addStyle(
+                        MarkdownFormat.strikethroughStyle,
+                        node.startOffset + delim,
+                        node.endOffset - delim
+                    )
+                }
+            }
+
+            GFMElementTypes.HIGHLIGHT -> {
                 addStyle(MarkdownFormat.marker, node.startOffset, node.startOffset + 2)
                 addStyle(MarkdownFormat.marker, node.endOffset - 2, node.endOffset)
                 if (node.endOffset > node.startOffset + 4) { //确保中间有文本
                     addStyle(
-                        MarkdownFormat.strikethroughStyle,
+                        MarkdownFormat.highlightStyle,
                         node.startOffset + 2,
                         node.endOffset - 2
                     )
@@ -226,24 +245,33 @@ class MarkdownTransformation : OutputTransformation {
                 addStyle(MarkdownFormat.urlStyle, node.startOffset, node.endOffset)
             }
 
+            /*---GitHub Alert---*/
+            GFMElementTypes.ALERT -> {
+                val titleNode = node.children.firstOrNull { it.type == GFMTokenTypes.ALERT_TITLE }
+                if (titleNode != null) {
+                    val marker = originalText.substring(titleNode.startOffset, titleNode.endOffset)
+                    val style = MarkdownFormat.alertStyle(marker)
+                    if (style != null) {
+                        // 标记 `[!NOTE]` 本身
+                        addStyle(style, titleNode.startOffset, titleNode.endOffset)
+                        // 行的 `>` 标记同样高亮
+                        addStyle(MarkdownFormat.marker, node.startOffset, titleNode.startOffset)
+                    }
+                }
+            }
+
             /*---BlockQuote---*/
             MarkdownElementTypes.BLOCK_QUOTE -> {
                 val text = originalText.substring(node.startOffset, node.endOffset)
                 MarkdownFormat.githubAlertRegex.findAll(text).forEach { match ->
-                    val alertType = match.groupValues[2]
-                    val style = when (alertType) {
-                        "NOTE" -> MarkdownFormat.noteStyle
-                        "TIP" -> MarkdownFormat.tipStyle
-                        "IMPORTANT" -> MarkdownFormat.importantStyle
-                        "WARNING" -> MarkdownFormat.warningStyle
-                        "CAUTION" -> MarkdownFormat.cautionStyle
-                        else -> return@forEach
+                    val style = MarkdownFormat.alertStyle(match.groupValues[1])
+                    if (style != null) {
+                        addStyle(
+                            style,
+                            node.startOffset + match.range.first,
+                            node.startOffset + match.range.last + 1
+                        )
                     }
-                    addStyle(
-                        style,
-                        node.startOffset + match.range.first,
-                        node.startOffset + match.range.last + 1
-                    )
                 }
             }
 
@@ -253,8 +281,8 @@ class MarkdownTransformation : OutputTransformation {
         }
 
         if (handleChildrenRecursively) {
-            node.children.forEach { child ->
-                visitNode(child)
+            rawNode.children.forEach { child ->
+                visitNode(child, source)
             }
         }
     }
@@ -280,6 +308,7 @@ object MarkdownFormat {
     val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
     val italicStyle = SpanStyle(fontStyle = FontStyle.Italic)
     val strikethroughStyle = SpanStyle(textDecoration = TextDecoration.LineThrough)
+    val highlightStyle = SpanStyle(background = Color(0x4DFFD54F))
 
     // 为不同 alert 类型定义更鲜明的样式
     val noteStyle = SpanStyle(color = Color(0xFF2F81F7), background = Color(0x142F81F7))
@@ -296,6 +325,28 @@ object MarkdownFormat {
 
     val latexCommand = SpanStyle(color = Color(0xFF512DA8))  // LaTeX 命令样式 (例如: \frac, \alpha)
     val latexNumber = SpanStyle(color = Color(0xFF00796B))   // LaTeX 数字样式 (例如: 2, 3.14)
+
+    // 删除线分隔符可能是单个 ~ 或 ~~，按起始连续的 ~ token 数量判断
+    fun strikeDelimiterLength(node: ASTNode): Int {
+        var length = 0
+        for (child in node.children) {
+            if (child.type == GFMTokenTypes.TILDE) length++ else break
+        }
+        return if (length > 0) length else 2
+    }
+
+    // 从 `[!NOTE]` 或 `!NOTE` 等标记中解析出对应类型的样式（大小写不敏感）
+    fun alertStyle(marker: String): SpanStyle? {
+        val type = marker.trim().trimStart('[', '!').trimEnd(']').uppercase()
+        return when (type) {
+            "NOTE" -> noteStyle
+            "TIP" -> tipStyle
+            "IMPORTANT" -> importantStyle
+            "WARNING" -> warningStyle
+            "CAUTION" -> cautionStyle
+            else -> null
+        }
+    }
 
     // 根据规范，最多允许3个空格的缩进，且不允许制表符
     val githubAlertRegex =

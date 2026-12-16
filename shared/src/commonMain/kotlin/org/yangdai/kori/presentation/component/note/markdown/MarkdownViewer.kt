@@ -11,8 +11,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import kmark.flavours.gfm.GFMFlavourDescriptor
 import kmark.html.HtmlGenerator
+import kmark.parser.CancellationToken
 import kmark.parser.MarkdownParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownStyles.Companion.toMarkdownStyles
 import org.yangdai.kori.presentation.theme.AppConfig
@@ -58,34 +61,66 @@ object MarkdownDefaults {
     }
 
     private val flavor = GFMFlavourDescriptor()
-    val parser = MarkdownParser(flavor)
+    val parser = MarkdownParser(flavor, true, CancellationToken.NonCancellable)
 
-    suspend fun processMarkdown(content: String): String = withContext(Dispatchers.Default) {
-        val tree = parser.buildMarkdownTreeFromString(content)
-        HtmlGenerator(content, tree, flavor, true).generateHtml()
+    /** Cancellation token tied to the calling coroutine, for use inside mapLatest. */
+    suspend fun coroutineCancellationToken(): CancellationToken {
+        val context = currentCoroutineContext()
+        return CancellationToken { context.ensureActive() }
     }
 
-    fun String.escaped(): String =
-        this.replace("\\", "\\\\") // Escape backslashes
-            .replace("`", "\\`")   // Escape backticks
-            .replace("'", "\\'")   // Escape single quotes
-            .replace("\n", "\\n")  // Escape newlines
-            .replace("\r", "")     // Remove carriage returns
+    /**
+     * Parses [content] and generates HTML. [cancellationToken] is checked during parsing;
+     * pass a coroutine-backed token so cancelled/outdated parses stop early.
+     */
+    suspend fun processMarkdown(
+        content: String,
+        cancellationToken: CancellationToken = CancellationToken.NonCancellable
+    ): String = withContext(Dispatchers.Default) {
+        // kmark requires LF line endings; normalize CRLF/CR to LF before parsing.
+        // Use the same normalized text for HTML generation so md-src-pos offsets stay consistent.
+        val source = MarkdownSource.from(content)
+        val parser = MarkdownParser(flavor, true, cancellationToken)
+        val tree = parser.buildMarkdownTreeFromString(source.text as CharSequence)
+        HtmlGenerator(source.text, tree, flavor, true).generateHtml()
+    }
 
-    // 构建 JavaScript 脚本，并将 TARGET_OFFSET 替换为实际的偏移量
-    fun Int.createScrollToOffsetScript(): String = """
+    /**
+     * Escapes text for injection into a JavaScript template literal (`...`).
+     * Single pass over the input; also escapes `<` so content containing `</script>`
+     * cannot break out of the surrounding script tag.
+     */
+    fun String.escaped(): String = buildString(length) {
+        for (ch in this@escaped) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '`' -> append("\\`")
+                '\'' -> append("\\'")
+                '\n' -> append("\\n")
+                '<' -> append("\\u003C")
+                '\r' -> Unit // drop carriage returns
+                else -> append(ch)
+            }
+        }
+    }
+
+    // 构建 JavaScript 脚本。HTML 中的 md-src-pos 来自规范化后的文本，
+    // 因此把原始文本中的字符位置映射到规范化坐标后再注入。
+    fun Int.createScrollToOffsetScript(source: MarkdownSource? = null): String = """
         (function(targetOffset) {
-            // Only scroll if not currently loading to avoid conflicts
-            if (document.readyState === 'complete' || document.readyState === 'interactive') { // Basic check
+            if (document.readyState === 'complete' || document.readyState === 'interactive') {
                 let bestMatch = null;
                 let minDiff = Infinity;
+                let closestPrecedingElement = null;
+                let smallestNegativeDiff = -Infinity;
 
+                // Single traversal: track both the tightest containing element and
+                // the closest preceding element in one pass.
                 document.querySelectorAll('[md-src-pos]').forEach(element => {
                     const rangeString = element.getAttribute('md-src-pos');
-                    if (!rangeString) return; // Skip if attribute is missing
-
+                    if (!rangeString) return;
                     const range = rangeString.split('..').map(Number);
-                    if (range.length < 2 || isNaN(range[0]) || isNaN(range[1])) return; // Skip if format is incorrect
+                    if (range.length < 2 || isNaN(range[0]) || isNaN(range[1])) return;
 
                     const startOffset = range[0];
                     const endOffset = range[1];
@@ -94,45 +129,22 @@ object MarkdownDefaults {
                         const diff = targetOffset - startOffset;
                         if (diff < minDiff) {
                             minDiff = diff;
-                            bestMatch = element;}
-                        if (targetOffset === startOffset) {
                             bestMatch = element;
-                            // For a direct hit on start, we can sometimes break early if we are sure this is the best strategy
-                            // For now, continue searching to find the tightest containing block.
+                        }
+                    }
+                    if (startOffset <= targetOffset) {
+                        const diff = startOffset - targetOffset;
+                        if (diff > smallestNegativeDiff) {
+                            smallestNegativeDiff = diff;
+                            closestPrecedingElement = element;
                         }
                     }
                 });
 
-                if (bestMatch) {
-                    bestMatch.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                } else {
-                    let closestPrecedingElement = null;
-                    let smallestNegativeDiff = -Infinity;
-
-                    document.querySelectorAll('[md-src-pos]').forEach(element => {
-                        const rangeString = element.getAttribute('md-src-pos');
-                        if (!rangeString) return;
-
-                        const range = rangeString.split('..').map(Number);
-                         if (range.length < 2 || isNaN(range[0]) || isNaN(range[1])) return;
-
-                        const startOffset = range[0];
-
-                        if (startOffset <= targetOffset) {
-                            const diff = startOffset - targetOffset;
-                            if (diff > smallestNegativeDiff) {
-                                smallestNegativeDiff = diff;
-                                closestPrecedingElement = element;
-                            }
-                        }
-                    });
-
-                    if (closestPrecedingElement) {
-                        closestPrecedingElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                }
+                const target = bestMatch || closestPrecedingElement;
+                if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
-        })(${this}); // 将 targetOffset 注入脚本
+        })(${source?.normalizedOffset(this) ?: this}); // 注入规范化坐标的 targetOffset
     """.trimIndent()
 }
 

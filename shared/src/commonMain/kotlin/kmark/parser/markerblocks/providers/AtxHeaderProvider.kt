@@ -15,8 +15,8 @@ class AtxHeaderProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         stateInfo: MarkerProcessor.StateInfo
     ): List<MarkerBlock> {
         val headerRange = matches(pos)
-        return if (headerRange != null) {
-            listOf(
+        if (headerRange != null) {
+            return listOf(
                 AtxHeaderMarkerBlock(
                     stateInfo.currentConstraints,
                     productionHolder,
@@ -26,7 +26,7 @@ class AtxHeaderProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
                 )
             )
         } else {
-            emptyList()
+            return emptyList()
         }
 
     }
@@ -40,10 +40,10 @@ class AtxHeaderProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         while (offset > headerSize && line[offset] == '#' && line[offset - 1] != '\\') {
             offset--
         }
-        return if (offset + 1 < line.length && line[offset].isWhitespace() && line[offset + 1] == '#') {
-            pos.offset + offset + 1
+        if (offset + 1 < line.length && line[offset].isWhitespace() && line[offset + 1] == '#') {
+            return pos.offset + offset + 1
         } else {
-            pos.offset + line.length
+            return pos.offset + line.length
         }
     }
 

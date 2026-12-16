@@ -14,10 +14,15 @@ class HorizontalRuleProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         productionHolder: ProductionHolder,
         stateInfo: MarkerProcessor.StateInfo
     ): List<MarkerBlock> {
-        return if (matches(pos, stateInfo.currentConstraints)) {
-            listOf(HorizontalRuleMarkerBlock(stateInfo.currentConstraints, productionHolder.mark()))
+        if (matches(pos, stateInfo.currentConstraints)) {
+            return listOf(
+                HorizontalRuleMarkerBlock(
+                    stateInfo.currentConstraints,
+                    productionHolder.mark()
+                )
+            )
         } else {
-            emptyList()
+            return emptyList()
         }
     }
 
@@ -40,7 +45,7 @@ class HorizontalRuleProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
             var hrChar: Char? = null
             var startSpace = 0
             var charCount = 1
-            for (i in offset..<line.length) {
+            for (i in offset..line.length - 1) {
                 val c = line[i]
                 if (hrChar == null) {
                     if (c == '*' || c == '-' || c == '_') {

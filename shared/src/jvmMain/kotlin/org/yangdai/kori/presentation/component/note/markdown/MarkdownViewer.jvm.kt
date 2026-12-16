@@ -8,7 +8,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
@@ -18,11 +17,12 @@ import kori.shared.generated.resources.Res
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.launch
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.Placeholders
+import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.coroutineCancellationToken
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.createScrollToOffsetScript
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.escaped
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.processMarkdown
@@ -72,36 +72,19 @@ actual fun MarkdownViewer(
     styles: MarkdownStyles,
     appConfig: AppConfig
 ) {
-    val scope = rememberCoroutineScope()
     val template = remember(styles, appConfig) {
         HTMLTemplate.processHtml(styles, appConfig)
     }
 
-    lateinit var panelRef: JavaFxMarkdownView
+    val pageLoaded = remember { MutableStateFlow(false) }
     val panel = remember(textFieldState) {
         JavaFxMarkdownView(object : JavaFxMarkdownView.Listener {
             override fun onSucceeded() {
-                scope.launch {
-                    snapshotFlow { textFieldState.text }
-                        .debounce(200L.milliseconds)
-                        .mapLatest { markdownText ->
-                            processMarkdown(markdownText.toString()).escaped()
-                        }
-                        .flowOn(Dispatchers.Default)
-                        .collect { escapedHtml ->
-                            val script = """
-                                if (typeof updateMarkdownContent === 'function') {
-                                    updateMarkdownContent(`$escapedHtml`);
-                                } else {
-                                    console.error('updateMarkdownContent function not found');
-                                }
-                            """.trimIndent()
-                            panelRef.executeScript(script)
-                        }
-                }
+                pageLoaded.value = true
             }
 
             override fun onFailed() {
+                pageLoaded.value = false
                 println("WebView failed to load content.")
             }
 
@@ -116,7 +99,28 @@ actual fun MarkdownViewer(
                     e.printStackTrace()
                 }
             }
-        }).also { panelRef = it }
+        })
+    }
+    val isPageLoaded by pageLoaded.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isPageLoaded, panel) {
+        if (!isPageLoaded) return@LaunchedEffect
+        snapshotFlow { textFieldState.text }
+            .debounce(200L.milliseconds)
+            .mapLatest { markdownText ->
+                processMarkdown(markdownText.toString(), coroutineCancellationToken()).escaped()
+            }
+            .flowOn(Dispatchers.Default)
+            .collect { escapedHtml ->
+                val script = """
+                if (typeof updateMarkdownContent === 'function') {
+                    updateMarkdownContent(`$escapedHtml`);
+                } else {
+                    console.error('updateMarkdownContent function not found');
+                }
+            """.trimIndent()
+                panel.executeScript(script)
+            }
     }
 
     DisposableEffect(panel) {
@@ -140,11 +144,13 @@ actual fun MarkdownViewer(
     )
 
     LaunchedEffect(template) {
+        pageLoaded.value = false
         panel.setContent(template)
     }
 
     LaunchedEffect(firstVisibleCharPositon) {
-        panel.executeScript(firstVisibleCharPositon.createScrollToOffsetScript())
+        val source = MarkdownSource.from(textFieldState.text)
+        panel.executeScript(firstVisibleCharPositon.createScrollToOffsetScript(source))
     }
 
     val isUnlocked by AppLockManager.isUnlocked.collectAsStateWithLifecycle()

@@ -176,6 +176,23 @@ pre[class*="language-"] {
     color: #09885a;
 }
 
+/* Diff/patch line highlighting. Prism's diff tokens include the trailing
+   newline, so display:block would add blank lines under white-space:pre.
+   box-decoration-break clones the background across each wrapped fragment. */
+.token.inserted-sign,
+.token.inserted-arrow {
+    background-color: rgba(46, 160, 67, 0.18);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.token.deleted-sign,
+.token.deleted-arrow {
+    background-color: rgba(248, 81, 73, 0.18);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
 .token.regex {
     color: #ff0000;
 }

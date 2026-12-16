@@ -137,7 +137,7 @@ class HtmlGenerator(
     }
 
     companion object {
-        const val SRC_ATTRIBUTE_NAME = "md-src-pos"
+        val SRC_ATTRIBUTE_NAME = "md-src-pos"
 
         fun leafText(
             text: String,

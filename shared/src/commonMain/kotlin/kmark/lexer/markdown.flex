@@ -23,6 +23,10 @@ import kmark.lexer.GeneratedLexer;
 
   private boolean isHeader = false;
 
+  private int codeSpanOpenerLength = 0;
+
+  private int codeSpanSplitCloser = -1;
+
   private ParseDelimited parseDelimited = new ParseDelimited();
 
   private static class ParseDelimited {
@@ -78,8 +82,8 @@ import kmark.lexer.GeneratedLexer;
 
     parseDelimited.exitChar = last;
     parseDelimited.returnType = contentsType;
-//    parseDelimited.inlinesAllowed = allowInlines;
-    parseDelimited.inlinesAllowed = true;
+    parseDelimited.inlinesAllowed = allowInlines;
+//    parseDelimited.inlinesAllowed = true;
 
     yybegin(PARSE_DELIMITED);
 
@@ -128,11 +132,40 @@ import kmark.lexer.GeneratedLexer;
   }
 
   private boolean isBlockTag(String tagName) {
-    return HtmlHelper.BLOCK_TAGS.contains(tagName.toLowerCase());
+    return HtmlHelper.BLOCK_TAGS.contains(tagName.lowercase());
   }
 
   private boolean canInline() {
     return yystate() == AFTER_LINE_START || yystate() == PARSE_DELIMITED && parseDelimited.inlinesAllowed;
+  }
+
+  private void trackCodeSpan(int openerLength, int closerLength) {
+    if (codeSpanOpenerLength == 0) {
+      codeSpanOpenerLength = openerLength;
+      codeSpanSplitCloser = -1;
+    }
+    else if (codeSpanOpenerLength == closerLength) {
+      codeSpanOpenerLength = 0;
+    }
+  }
+
+  private int codeSpanCloserIndex() {
+    if (codeSpanOpenerLength == 0) {
+      return -1;
+    }
+    int run = 0;
+    for (int i = 0; i < yylength(); i++) {
+      if (yycharat(i) == '`') {
+        run++;
+      }
+      else {
+        if (run == codeSpanOpenerLength) {
+          return i - run;
+        }
+        run = 0;
+      }
+    }
+    return -1;
   }
 
   private IElementType getReturnGeneralized(IElementType defaultType) {
@@ -171,8 +204,9 @@ TAG_NAME = [a-zA-Z]{ALPHANUM}*
 ATTRIBUTE_NAME = [a-zA-Z:-] ({ALPHANUM} | [_.:-])*
 ATTRIBUTE_VALUE = {QUOTED_TEXT} | [^ \t\f\n\r\"\'=<>`]+
 ATTRIBUTE_VALUE_SPEC = {WHITE_SPACE}* "=" {WHITE_SPACE}* {ATTRIBUTE_VALUE}
-ATTRUBUTE = {WHITE_SPACE}+ {ATTRIBUTE_NAME} {ATTRIBUTE_VALUE_SPEC}?
-OPEN_TAG = "<" {TAG_NAME} {ATTRUBUTE}* {WHITE_SPACE}* "/"? ">"
+TAG_WHITE_SPACE = {WHITE_SPACE}+ | {WHITE_SPACE}* {EOL} {WHITE_SPACE}*
+ATTRUBUTE = {TAG_WHITE_SPACE} {ATTRIBUTE_NAME} {ATTRIBUTE_VALUE_SPEC}?
+OPEN_TAG = "<" {TAG_NAME} {ATTRUBUTE}* ({WHITE_SPACE}* "/"? | {TAG_WHITE_SPACE} "/") ">"
 CLOSING_TAG = "</" {TAG_NAME} {WHITE_SPACE}* ">"
 HTML_TAG = {OPEN_TAG} | {CLOSING_TAG} | {HTML_COMMENT} | {PROCESSING_INSTRUCTION} | {DECLARATION} | {CDATA}
 
@@ -209,6 +243,9 @@ EMAIL_AUTOLINK = "<" [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~-]+ "@"[a-zA-Z0-9]([a-zA-Z0-9
 <AFTER_LINE_START, PARSE_DELIMITED> {
   // The special case of a backtick
   \\"`"+ {
+    if (canInline()) {
+      trackCodeSpan(yylength() - 2, yylength() - 1);
+    }
     return getReturnGeneralized(MarkdownTokenTypes.ESCAPED_BACKTICKS);
   }
 
@@ -220,6 +257,7 @@ EMAIL_AUTOLINK = "<" [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~-]+ "@"[a-zA-Z0-9]([a-zA-Z0-9
   // Backticks (code span)
   "`"+ {
     if (canInline()) {
+      trackCodeSpan(yylength(), yylength());
       return MarkdownTokenTypes.BACKTICK;
     }
     return parseDelimited.returnType;
@@ -237,7 +275,22 @@ EMAIL_AUTOLINK = "<" [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~-]+ "@"[a-zA-Z0-9]([a-zA-Z0-9
   {AUTOLINK} { return parseDelimited(MarkdownTokenTypes.AUTOLINK, false); }
   {EMAIL_AUTOLINK} { return parseDelimited(MarkdownTokenTypes.EMAIL_AUTOLINK, false); }
 
-  {HTML_TAG} { return MarkdownTokenTypes.HTML_TAG; }
+  {HTML_TAG} {
+    int closer = codeSpanCloserIndex();
+    if (closer != -1) {
+      int closerOffset = getTokenStart() + closer;
+      if (closerOffset != codeSpanSplitCloser) {
+        // Split the first tag that crosses the closer after "<", and lex the rest as usual
+        codeSpanSplitCloser = closerOffset;
+        yypushback(yylength() - 1);
+        return MarkdownTokenTypes.LT;
+      }
+      // A later tag crossing the same closer: return the text before the closer at once, so it is not rescanned
+      yypushback(yylength() - closer);
+      return MarkdownTokenTypes.TEXT;
+    }
+    return MarkdownTokenTypes.HTML_TAG;
+  }
 
 }
 

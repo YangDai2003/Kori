@@ -51,14 +51,14 @@ class AtxHeaderMarkerBlock(
     private val nodeType = calcNodeType(headerRange.last - headerRange.first + 1)
 
     private fun calcNodeType(headerSize: Int): IElementType {
-        return when (headerSize) {
-            1 -> MarkdownElementTypes.ATX_1
-            2 -> MarkdownElementTypes.ATX_2
-            3 -> MarkdownElementTypes.ATX_3
-            4 -> MarkdownElementTypes.ATX_4
-            5 -> MarkdownElementTypes.ATX_5
-            6 -> MarkdownElementTypes.ATX_6
-            else -> MarkdownElementTypes.ATX_6
+        when (headerSize) {
+            1 -> return MarkdownElementTypes.ATX_1
+            2 -> return MarkdownElementTypes.ATX_2
+            3 -> return MarkdownElementTypes.ATX_3
+            4 -> return MarkdownElementTypes.ATX_4
+            5 -> return MarkdownElementTypes.ATX_5
+            6 -> return MarkdownElementTypes.ATX_6
+            else -> return MarkdownElementTypes.ATX_6
         }
     }
 

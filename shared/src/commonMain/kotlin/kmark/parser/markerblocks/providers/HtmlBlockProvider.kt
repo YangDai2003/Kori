@@ -49,7 +49,7 @@ class HtmlBlockProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         val matchResult = FIND_START_REGEX.find(text.substring(offset))
             ?: return -1
         assert(matchResult.groups.size == OPEN_CLOSE_REGEXES.size + 2) { "There are some excess capturing groups probably!" }
-        for (i in 0..<OPEN_CLOSE_REGEXES.size) {
+        for (i in 0..OPEN_CLOSE_REGEXES.size - 1) {
             if (matchResult.groups[i + 2] != null) {
                 return i
             }
@@ -59,27 +59,27 @@ class HtmlBlockProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
     }
 
     companion object {
-        const val TAG_NAMES =
+        val TAG_NAMES =
             "address, article, aside, base, basefont, blockquote, body, caption, center, col, colgroup, dd, details, " +
                     "dialog, dir, div, dl, dt, fieldset, figcaption, figure, footer, form, frame, frameset, h1, " +
                     "head, header, hr, html, legend, li, link, main, menu, menuitem, meta, nav, noframes, ol, " +
                     "optgroup, option, p, param, pre, section, source, title, summary, table, tbody, td, tfoot, " +
                     "th, thead, title, tr, track, ul"
 
-        const val TAG_NAME = "[a-zA-Z][a-zA-Z0-9-]*"
+        val TAG_NAME = "[a-zA-Z][a-zA-Z0-9-]*"
 
-        const val ATTR_NAME = "[A-Za-z:_][A-Za-z0-9_.:-]*"
+        val ATTR_NAME = "[A-Za-z:_][A-Za-z0-9_.:-]*"
 
-        const val ATTR_VALUE = "\\s*=\\s*(?:[^ \"'=<>`]+|'[^']*'|\"[^\"]*\")"
+        val ATTR_VALUE = "\\s*=\\s*(?:[^ \"'=<>`]+|'[^']*'|\"[^\"]*\")"
 
-        const val ATTRIBUTE = "\\s+${ATTR_NAME}(?:${ATTR_VALUE})?"
+        val ATTRIBUTE = "\\s+${ATTR_NAME}(?:${ATTR_VALUE})?"
 
-        const val OPEN_TAG = "<${TAG_NAME}(?:${ATTRIBUTE})*\\s*/?>"
+        val OPEN_TAG = "<${TAG_NAME}(?:${ATTRIBUTE})*\\s*/?>"
 
         /**
          * Closing tag allowance is not in public spec version yet
          */
-        const val CLOSE_TAG = "</${TAG_NAME}\\s*>"
+        val CLOSE_TAG = "</${TAG_NAME}\\s*>"
 
         /** see {@link http://spec.commonmark.org/0.21/#html-blocks}
          *
@@ -93,14 +93,14 @@ class HtmlBlockProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
             Pair(Regex("<!--"), Regex("-->")),
             Pair(Regex("<\\?"), Regex("\\?>")),
             Pair(Regex("<![A-Z]"), Regex(">")),
-            Pair(Regex("<!\\[CDATA\\["), Regex("]]>")),
+            Pair(Regex("<!\\[CDATA\\["), Regex("\\]\\]>")),
             Pair(
                 Regex(
                     "</?(?:${TAG_NAMES.replace(", ", "|")})(?: |/?>|$)",
                     RegexOption.IGNORE_CASE
                 ), null
             ),
-            Pair(Regex("(?:${OPEN_TAG}|${CLOSE_TAG})(?: |$)"), null)
+            Pair(Regex("(?:${OPEN_TAG}|${CLOSE_TAG})\\s*$"), null)
         )
 
         val FIND_START_REGEX = Regex(

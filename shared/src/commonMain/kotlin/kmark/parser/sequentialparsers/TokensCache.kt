@@ -61,14 +61,14 @@ abstract class TokensCache {
         }
 
         override fun rawLookup(steps: Int): IElementType? {
-            if (index + steps in (ranges.getOrNull(listIndex) ?: return null)) {
+            if (index + steps in ranges.getOrNull(listIndex) ?: return null) {
                 return super.rawLookup(steps)
             }
             return null
         }
     }
 
-    open inner class Iterator(val index: Int) {
+    inner open class Iterator(val index: Int) {
 
         val type: IElementType?
             get() {
@@ -137,19 +137,13 @@ abstract class TokensCache {
             if (steps == 0) {
                 return getRawCharAt(start)
             }
-            when (steps) {
-                1 -> {
-                    return getRawCharAt(end)
-                }
-
-                -1 -> {
-                    return getRawCharAt(start - 1)
-                }
-
-                else -> {
-                    val pos = if (steps > 0) rawStart(steps) else rawStart(steps + 1) - 1
-                    return getRawCharAt(pos)
-                }
+            if (steps == 1) {
+                return getRawCharAt(end)
+            } else if (steps == -1) {
+                return getRawCharAt(start - 1)
+            } else {
+                val pos = if (steps > 0) rawStart(steps) else rawStart(steps + 1) - 1
+                return getRawCharAt(pos)
             }
         }
 

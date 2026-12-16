@@ -193,7 +193,7 @@ val SampleMarkdownNote = $$"""
     
     ***Bold and Italic*** or ___Bold and Italic___
     
-    ~~Strikethrough~~ & <ins>Underline</ins> & <mark>Highlight</mark>
+    ~~Strikethrough~~ & <ins>Underline</ins> & ==Highlight==
 
     ## Lists
 

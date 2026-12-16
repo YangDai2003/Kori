@@ -6,6 +6,7 @@ import kmark.MarkdownTokenTypes
 import kmark.parser.LookaheadText
 import kmark.parser.ProductionHolder
 import kmark.parser.constraints.MarkdownConstraints
+import kmark.parser.constraints.getCharsEaten
 import kmark.parser.markerblocks.MarkerBlock
 import kmark.parser.markerblocks.MarkerBlockImpl
 import kmark.parser.sequentialparsers.SequentialParser
@@ -43,19 +44,25 @@ class SetextHeaderMarkerBlock(
             return MarkerBlock.ProcessingResult.CANCEL
         }
 
-        val startSpaces = pos.charsToNonWhitespace()
-            ?: return MarkerBlock.ProcessingResult(
+        // The underline starts after the markers of the enclosing blocks, e.g. `>`
+        val line = pos.currentLine
+        var setextMarkerStart = constraints.applyToNextLine(pos).getCharsEaten(line)
+        while (setextMarkerStart < line.length && (line[setextMarkerStart] == ' ' || line[setextMarkerStart] == '\t')) {
+            setextMarkerStart++
+        }
+        if (setextMarkerStart == line.length) {
+            return MarkerBlock.ProcessingResult(
                 MarkerBlock.ClosingAction.DROP,
                 MarkerBlock.ClosingAction.DROP,
                 MarkerBlock.EventAction.PROPAGATE
             )
+        }
 
-        val setextMarkerStart = pos.nextPosition(startSpaces)
-        if (setextMarkerStart?.char == '-') {
+        if (line[setextMarkerStart] == '-') {
             nodeType = MarkdownElementTypes.SETEXT_2
         }
 
-        val setextMarkerStartOffset = setextMarkerStart?.offset ?: pos.offset
+        val setextMarkerStartOffset = pos.offset + 1 + setextMarkerStart
         val markerNodeType = if (nodeType == MarkdownElementTypes.SETEXT_2)
             MarkdownTokenTypes.SETEXT_2
         else

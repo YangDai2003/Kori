@@ -1,5 +1,7 @@
 package kmark.html.entities
 
+import kmark.lexer.Compat
+
 object EntityConverter {
     private const val escapeAllowedString = """!"#\$%&'\(\)\*\+,\-.\/:;<=>\?@\[\\\]\^_`{\|}~"""
     private val replacements: Map<Char, String> = mapOf(
@@ -10,7 +12,7 @@ object EntityConverter {
     )
 
     private val REGEX =
-        Regex("""&(?:([a-zA-Z0-9]+)|#([0-9]{1,8})|#[xX]([a-fA-F0-9]{1,8}));|(["&<>])""")
+        Regex("""&(?:([a-zA-Z0-9]+)|#([0-9]{1,7})|#[xX]([a-fA-F0-9]{1,6}));|(["&<>])""")
     private val REGEX_ESCAPES = Regex("${REGEX.pattern}|\\\\([${escapeAllowedString}])")
 
     fun replaceEntities(
@@ -42,9 +44,10 @@ object EntityConverter {
                         null
                     }
 
-                    val char = code?.toChar()
-                    if (char != null) {
-                        replacements[char] ?: char.toString()
+                    if (code != null) {
+                        val string =
+                            Compat.codePointToString(if (isValidCodePoint(code)) code else REPLACEMENT_CHARACTER)
+                        replacements[string[0]] ?: string
                     } else {
                         "&amp;${match.value.substring(1)}"
                     }
@@ -52,4 +55,28 @@ object EntityConverter {
                 }
         }
     }
+
+    /**
+     * Escapes `"`, `&`, `<` and `>` in [text], but keeps a numeric character reference and a known named one, such as `&lt;`.
+     * The browser then decodes a reference with all its code points.
+     */
+    internal fun escapeKeepingEntities(text: CharSequence): String {
+        return REGEX.replace(text) { match ->
+            when {
+                match.groups[4] != null -> replacements.getValue(match.value[0])
+                match.groups[1] != null && match.value !in Entities.map -> "&amp;${
+                    match.value.substring(
+                        1
+                    )
+                }"
+
+                else -> match.value
+            }
+        }
+    }
+
+    private const val REPLACEMENT_CHARACTER = 0xFFFD
+
+    private fun isValidCodePoint(code: Int): Boolean =
+        code in 1..0x10FFFF && code !in 0xD800..0xDFFF
 }

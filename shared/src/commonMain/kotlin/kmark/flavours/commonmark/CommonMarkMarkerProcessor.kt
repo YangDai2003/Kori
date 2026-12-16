@@ -10,6 +10,7 @@ import kmark.parser.constraints.MarkdownConstraints
 import kmark.parser.constraints.getCharsEaten
 import kmark.parser.markerblocks.MarkerBlock
 import kmark.parser.markerblocks.MarkerBlockProvider
+import kmark.parser.markerblocks.impl.ParagraphMarkerBlock
 import kmark.parser.markerblocks.providers.AtxHeaderProvider
 import kmark.parser.markerblocks.providers.BlockQuoteProvider
 import kmark.parser.markerblocks.providers.CodeBlockProvider
@@ -26,7 +27,7 @@ open class CommonMarkMarkerProcessor(
     productionHolder: ProductionHolder,
     constraintsBase: MarkdownConstraints
 ) : MarkerProcessor<MarkerProcessor.StateInfo>(productionHolder, constraintsBase) {
-    override var stateInfo: StateInfo = StateInfo(
+    override var stateInfo: MarkerProcessor.StateInfo = MarkerProcessor.StateInfo(
         startConstraints,
         startConstraints,
         markersStack
@@ -44,13 +45,13 @@ open class CommonMarkMarkerProcessor(
         LinkReferenceDefinitionProvider()
     )
 
-    override fun getMarkerBlockProviders(): List<MarkerBlockProvider<StateInfo>> {
+    override fun getMarkerBlockProviders(): List<MarkerBlockProvider<MarkerProcessor.StateInfo>> {
         return markerBlockProviders
     }
 
     override fun updateStateInfo(pos: LookaheadText.Position) {
         if (pos.offsetInCurrentLine == -1) {
-            stateInfo = StateInfo(
+            stateInfo = MarkerProcessor.StateInfo(
                 startConstraints,
                 topBlockConstraints.applyToNextLine(pos),
                 markersStack
@@ -60,9 +61,12 @@ open class CommonMarkMarkerProcessor(
                 stateInfo.nextConstraints
             )
         ) {
-            stateInfo = StateInfo(
+            stateInfo = MarkerProcessor.StateInfo(
                 stateInfo.nextConstraints,
-                stateInfo.nextConstraints.addModifierIfNeeded(pos) ?: stateInfo.nextConstraints,
+                stateInfo.nextConstraints.addModifierIfNeeded(
+                    pos,
+                    interruptsParagraph = markersStack.lastOrNull() is ParagraphMarkerBlock
+                ) ?: stateInfo.nextConstraints,
                 markersStack
             )
         }
@@ -94,6 +98,32 @@ open class CommonMarkMarkerProcessor(
                 MarkdownTokenTypes.LIST_BULLET
         }
         productionHolder.addProduction(listOf(SequentialParser.Node(startOffset..endOffset, type)))
+    }
+
+    override fun populateContinuedConstraintsTokens(
+        pos: LookaheadText.Position,
+        constraints: MarkdownConstraints,
+        productionHolder: ProductionHolder
+    ) {
+        // A paragraph lexes the markers in its text itself
+        if (markersStack.lastOrNull() is ParagraphMarkerBlock) {
+            return
+        }
+        if (constraints !is CommonMarkdownConstraints || CommonMarkdownConstraints.BQ_CHAR !in constraints.types) {
+            return
+        }
+
+        val lineStart = pos.offset + 1
+        val markers = ArrayList<SequentialParser.Node>()
+        constraints.forEachContinuedBlockQuoteMarker(pos.currentLine) { start, end ->
+            markers.add(
+                SequentialParser.Node(
+                    lineStart + start..lineStart + end,
+                    MarkdownTokenTypes.BLOCK_QUOTE
+                )
+            )
+        }
+        productionHolder.addProduction(markers)
     }
 
     override fun createNewMarkerBlocks(

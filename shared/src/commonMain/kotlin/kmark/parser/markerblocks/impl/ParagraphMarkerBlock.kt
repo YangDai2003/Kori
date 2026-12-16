@@ -45,7 +45,8 @@ class ParagraphMarkerBlock(
             return MarkerBlock.ProcessingResult.DEFAULT
         }
 
-        val nextLineConstraints = constraints.applyToNextLineAndAddModifiers(pos)
+        val nextLineConstraints =
+            constraints.applyToNextLineAndAddModifiers(pos, interruptsParagraph = true)
         if (!nextLineConstraints.upstreamWith(constraints)) {
             return MarkerBlock.ProcessingResult.DEFAULT
         }

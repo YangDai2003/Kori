@@ -41,9 +41,9 @@ open class MarkdownLexer(private val baseLexer: GeneratedLexer) {
     }
 
     private fun locateToken(): Boolean {
-        type = nextType
+        `type` = nextType
         tokenStart = tokenEnd
-        if (type == null) {
+        if (`type` == null) {
             return false
         }
 

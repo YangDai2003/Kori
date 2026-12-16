@@ -1,7 +1,5 @@
 package org.yangdai.kori.presentation.navigation
 
-import android.content.Intent
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -29,7 +27,6 @@ import org.yangdai.kori.presentation.screen.main.MainViewModel
 import org.yangdai.kori.presentation.screen.note.NoteScreen
 import org.yangdai.kori.presentation.screen.settings.SettingsScreen
 import org.yangdai.kori.presentation.screen.template.TemplateScreen
-import org.yangdai.kori.presentation.util.parseSharedContent
 
 @Composable
 actual fun AppNavHostCore(
@@ -73,49 +70,6 @@ actual fun AppNavHostCore(
         entryProvider = entryProvider {
             entry<Screen.Main> {
                 MainScreen(mainViewModel, navigate)
-                val activity = LocalActivity.current
-                val context = LocalContext.current.applicationContext
-                SideEffect {
-                    val currentActivity = activity ?: return@SideEffect
-                    val intent = currentActivity.intent ?: return@SideEffect
-                    val destination = intent.extras?.getString("KEY_DESTINATION")
-                    if (destination != null) {
-                        if (destination.startsWith("note/"))
-                            navigate(Screen.Note(id = destination.removePrefix("note/")))
-                        else
-                            navigate(
-                                Screen.Note(
-                                    noteType = destination.removePrefix("note?noteType=").toInt()
-                                )
-                            )
-                    } else {
-                        intent.apply {
-                            when (action) {
-                                Intent.ACTION_SEND, Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
-                                    val sharedContent = parseSharedContent(context)
-                                    if (sharedContent.uri != null) {
-                                        navigate(Screen.File(path = sharedContent.uri.toString()))
-                                    } else if (sharedContent.title.isNotEmpty() || sharedContent.text.isNotEmpty()) {
-                                        navigate(
-                                            Screen.Note(
-                                                sharedContentTitle = sharedContent.title,
-                                                sharedContentText = sharedContent.text,
-                                                noteType = sharedContent.type.ordinal
-                                            )
-                                        )
-                                    }
-                                }
-
-                                Intent.ACTION_CREATE_NOTE, "com.google.android.gms.actions.CREATE_NOTE" -> {
-                                    navigate(Screen.Note())
-                                }
-
-                                else -> {}
-                            }
-                        }
-                    }
-                    currentActivity.intent = null
-                }
             }
             entry<Screen.Note> { note ->
                 NoteScreen(

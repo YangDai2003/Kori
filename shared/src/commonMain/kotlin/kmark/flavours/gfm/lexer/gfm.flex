@@ -26,6 +26,10 @@ import kmark.lexer.GeneratedLexer;
 
   private int codeSpanBacktickslength = 0;
 
+  private int codeSpanOpenerLength = 0;
+
+  private int codeSpanSplitCloser = -1;
+
   private ParseDelimited parseDelimited = new ParseDelimited();
 
   private static class ParseDelimited {
@@ -131,11 +135,40 @@ import kmark.lexer.GeneratedLexer;
   }
 
   private boolean isBlockTag(String tagName) {
-    return HtmlHelper.BLOCK_TAGS.contains(tagName.toLowerCase());
+    return HtmlHelper.BLOCK_TAGS.contains(tagName.lowercase());
   }
 
   private boolean canInline() {
     return yystate() == AFTER_LINE_START || yystate() == PARSE_DELIMITED && parseDelimited.inlinesAllowed || yystate() == CODE_SPAN && parseDelimited.inlinesAllowed;
+  }
+
+  private void trackCodeSpan(int openerLength, int closerLength) {
+    if (codeSpanOpenerLength == 0) {
+      codeSpanOpenerLength = openerLength;
+      codeSpanSplitCloser = -1;
+    }
+    else if (codeSpanOpenerLength == closerLength) {
+      codeSpanOpenerLength = 0;
+    }
+  }
+
+  private int codeSpanCloserIndex() {
+    if (codeSpanOpenerLength == 0) {
+      return -1;
+    }
+    int run = 0;
+    for (int i = 0; i < yylength(); i++) {
+      if (yycharat(i) == '`') {
+        run++;
+      }
+      else {
+        if (run == codeSpanOpenerLength) {
+          return i - run;
+        }
+        run = 0;
+      }
+    }
+    return -1;
   }
 
   private IElementType getReturnGeneralized(IElementType defaultType) {
@@ -169,6 +202,10 @@ import kmark.lexer.GeneratedLexer;
       return balance;
   }
 
+  private boolean isAlphanumeric(char c) {
+      return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9';
+  }
+
   private void pushbackAutolink() {
       int length = yylength();
       if (yycharat(length - 1) == '/') {
@@ -180,9 +217,10 @@ import kmark.lexer.GeneratedLexer;
       int balance = -1;
 
       // See GFM_AUTOLINK rule
-      String badEnding = ".,:;!?\"'*_~]`";
+      String badEnding = ".,:!?\"'*_~]`";
 
-      for (int i = length - 1; i >= 0; --i) {
+      int i = length - 1;
+      while (i >= 0) {
           char c = yycharat(i);
           if (c == ')') {
               if (balance == -1) {
@@ -197,11 +235,23 @@ import kmark.lexer.GeneratedLexer;
                   break;
               }
           }
+          else if (c == ';') {
+              // A trailing entity reference ('&' followed by alphanumerics and this ';')
+              // is excluded from the autolink as a whole, not just the semicolon
+              int entityStart = i - 1;
+              while (entityStart >= 0 && isAlphanumeric(yycharat(entityStart))) {
+                  entityStart--;
+              }
+              if (entityStart >= 0 && entityStart < i - 1 && yycharat(entityStart) == '&') {
+                  i = entityStart;
+              }
+          }
           else if (badEnding.indexOf(c) == -1) {
               break;
           }
 
-          length--;
+          length = i;
+          i--;
       }
 
       yypushback(yylength() - length);
@@ -228,8 +278,9 @@ TAG_NAME = [a-zA-Z]{ALPHANUM}*
 ATTRIBUTE_NAME = [a-zA-Z:-] ({ALPHANUM} | [_.:-])*
 ATTRIBUTE_VALUE = {QUOTED_TEXT} | [^ \t\f\n\r\"\'=<>`]+
 ATTRIBUTE_VALUE_SPEC = {WHITE_SPACE}* "=" {WHITE_SPACE}* {ATTRIBUTE_VALUE}
-ATTRUBUTE = {WHITE_SPACE}+ {ATTRIBUTE_NAME} {ATTRIBUTE_VALUE_SPEC}?
-OPEN_TAG = "<" {TAG_NAME} {ATTRUBUTE}* {WHITE_SPACE}* "/"? ">"
+TAG_WHITE_SPACE = {WHITE_SPACE}+ | {WHITE_SPACE}* {EOL} {WHITE_SPACE}*
+ATTRUBUTE = {TAG_WHITE_SPACE} {ATTRIBUTE_NAME} {ATTRIBUTE_VALUE_SPEC}?
+OPEN_TAG = "<" {TAG_NAME} {ATTRUBUTE}* ({WHITE_SPACE}* "/"? | {TAG_WHITE_SPACE} "/") ">"
 CLOSING_TAG = "</" {TAG_NAME} {WHITE_SPACE}* ">"
 HTML_TAG = {OPEN_TAG} | {CLOSING_TAG} | {HTML_COMMENT} | {PROCESSING_INSTRUCTION} | {DECLARATION} | {CDATA}
 
@@ -238,13 +289,15 @@ TAG_END = "</" {TAG_NAME} {WHITE_SPACE}* ">"
 
 SCHEME = [a-zA-Z]+
 AUTOLINK = "<" {SCHEME} ":" [^ \t\f\n<>]+ ">"
-EMAIL_AUTOLINK = "<" [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~-]+ "@"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])? (\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)* ">"
+USER_INFO_CHAR =     [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~-]
+URL_USER_INFO_CHAR = [a-zA-Z0-9.!#$%&'*+/=?\^_`{|}~:-]
+EMAIL_AUTOLINK = "<" {USER_INFO_CHAR}+ "@"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])? (\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)* ">"
 
-HOST_PART={ALPHANUM}([a-zA-Z0-9_-]*{ALPHANUM})?
+HOST_PART={ALPHANUM}(({ALPHANUM}|[_-])*{ALPHANUM})?
 PATH_PART=[\S&&[^\]()<]]|\][^\[(<]
 PATH=({PATH_PART}+ | ("(" {PATH_PART}* ")"? {PATH_PART}*)) ("(" {PATH_PART}* ")"? {PATH_PART}*)*
 // See pushbackAutolink method
-GFM_AUTOLINK = (("http" "s"? | "ftp" | "file")"://" | "www.") {HOST_PART} ("." {HOST_PART})* (":" [0-9]+)? ("/" {PATH})? "/"?
+GFM_AUTOLINK = (("http" "s"? | "ftp" | "file")"://" | "www.") ({URL_USER_INFO_CHAR}+ "@")? {HOST_PART} ("." {HOST_PART})* (":" [0-9]+)? ("/" {PATH})? "/"?
 
 %state TAG_START, AFTER_LINE_START, PARSE_DELIMITED, CODE_SPAN
 
@@ -270,13 +323,14 @@ GFM_AUTOLINK = (("http" "s"? | "ftp" | "file")"://" | "www.") {HOST_PART} ("." {
 
 <AFTER_LINE_START, PARSE_DELIMITED> {
   // Escaping
-  \\[\\\"'`*_{}\[\]()#+.,!:@#$%&~<>/-] {
+  \\[\\\"'`*_{}\[\]()#+.,!:@#$%&~<>/=-] {
     return getReturnGeneralized(MarkdownTokenTypes.TEXT);
   }
 
   // Backticks (code span)
   "`"+ {
     if (canInline()) {
+      trackCodeSpan(yylength(), yylength());
       codeSpanBacktickslength = yylength();
       stateStack.push(yystate());
       yybegin(CODE_SPAN);
@@ -296,6 +350,7 @@ GFM_AUTOLINK = (("http" "s"? | "ftp" | "file")"://" | "www.") {HOST_PART} ("." {
 
 <CODE_SPAN> {
   "`"+ {
+    trackCodeSpan(yylength(), yylength());
     if (yylength() == codeSpanBacktickslength) {
       codeSpanBacktickslength = 0;
       popState();
@@ -316,13 +371,32 @@ GFM_AUTOLINK = (("http" "s"? | "ftp" | "file")"://" | "www.") {HOST_PART} ("." {
   }
 
   "~" {
-          return getReturnGeneralized(GFMTokenTypes.TILDE);
-      }
+    return getReturnGeneralized(GFMTokenTypes.TILDE);
+  }
+
+  "=" {
+    return getReturnGeneralized(GFMTokenTypes.EQUALS);
+  }
 
   {AUTOLINK} { return parseDelimited(MarkdownTokenTypes.AUTOLINK, false); }
   {EMAIL_AUTOLINK} { return parseDelimited(MarkdownTokenTypes.EMAIL_AUTOLINK, false); }
 
-  {HTML_TAG} { return MarkdownTokenTypes.HTML_TAG; }
+  {HTML_TAG} {
+    int closer = codeSpanCloserIndex();
+    if (closer != -1) {
+      int closerOffset = getTokenStart() + closer;
+      if (closerOffset != codeSpanSplitCloser) {
+        // Split the first tag that crosses the closer after "<", and lex the rest as usual
+        codeSpanSplitCloser = closerOffset;
+        yypushback(yylength() - 1);
+        return MarkdownTokenTypes.LT;
+      }
+      // A later tag crossing the same closer: return the text before the closer at once, so it is not rescanned
+      yypushback(yylength() - closer);
+      return MarkdownTokenTypes.TEXT;
+    }
+    return MarkdownTokenTypes.HTML_TAG;
+  }
 
 }
 

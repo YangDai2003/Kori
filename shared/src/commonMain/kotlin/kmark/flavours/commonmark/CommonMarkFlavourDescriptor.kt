@@ -43,7 +43,7 @@ import kmark.parser.sequentialparsers.impl.ReferenceLinkParser
  * CommonMark spec based flavour, to be used as a base for other flavours
  *
  * @param useSafeLinks `true` if all rendered links should be checked for XSS and `false` otherwise.
- * See [kmark.html.makeXssSafeDestination]
+ * See [makeXssSafeDestination]
  *
  * @param absolutizeAnchorLinks `true` if anchor links (e.g. `#foo`) should be resolved against `baseURI` and
  * `false` otherwise
@@ -61,7 +61,12 @@ open class CommonMarkFlavourDescriptor(
     override val sequentialParserManager = object : SequentialParserManager() {
         override fun getParserSequence(): List<SequentialParser> {
             return listOf(
-                AutolinkParser(listOf(MarkdownTokenTypes.AUTOLINK)),
+                AutolinkParser(
+                    listOf(
+                        MarkdownTokenTypes.AUTOLINK,
+                        MarkdownTokenTypes.EMAIL_AUTOLINK
+                    )
+                ),
                 BacktickParser(),
                 ImageParser(),
                 InlineLinkParser(),
@@ -101,8 +106,8 @@ open class CommonMarkFlavourDescriptor(
                     ?.findChildOfType(MarkdownTokenTypes.LIST_NUMBER)
                     ?.getTextInNode(text)?.toString()?.trim()?.let {
                         val number = it.substring(0, it.length - 1).trimStart('0')
-                        if (number != "1") {
-                            attribute = "start=\"${number.ifEmpty { "0" }}\""
+                        if (!number.equals("1")) {
+                            attribute = "start=\"${if (number.isEmpty()) "0" else number}\""
                         }
                     }
                 visitor.consumeTagOpen(node, "ol", attribute)
@@ -136,6 +141,8 @@ open class CommonMarkFlavourDescriptor(
                     processEscapes = false
                 )
                 val linkDestination = LinkMap.normalizeDestination(linkText, false).let {
+                    if (node.findChildOfType(MarkdownTokenTypes.EMAIL_AUTOLINK) != null) "mailto:$it" else it
+                }.let {
                     if (useSafeLinks) makeXssSafeDestination(it) else it
                 }
                 visitor.consumeTagOpen(node, "a", "href=\"$linkDestination\"")

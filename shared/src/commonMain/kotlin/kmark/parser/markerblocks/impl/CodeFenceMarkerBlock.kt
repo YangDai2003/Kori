@@ -7,7 +7,6 @@ import kmark.lexer.Compat.assert
 import kmark.parser.LookaheadText
 import kmark.parser.ProductionHolder
 import kmark.parser.constraints.MarkdownConstraints
-import kmark.parser.constraints.applyToNextLineAndAddModifiers
 import kmark.parser.constraints.eatItselfFromString
 import kmark.parser.constraints.extendsPrev
 import kmark.parser.constraints.getCharsEaten
@@ -19,7 +18,7 @@ import kotlin.math.min
 class CodeFenceMarkerBlock(
     myConstraints: MarkdownConstraints,
     private val productionHolder: ProductionHolder,
-    fenceStart: String
+    private val fenceStart: String
 ) : MarkerBlockImpl(myConstraints, productionHolder.mark()) {
     override fun allowsSubBlocks(): Boolean = false
 
@@ -53,7 +52,7 @@ class CodeFenceMarkerBlock(
 
         assert(pos.offsetInCurrentLine == -1)
 
-        val nextLineConstraints = constraints.applyToNextLineAndAddModifiers(pos)
+        val nextLineConstraints = constraints.applyToNextLine(pos)
         if (!nextLineConstraints.extendsPrev(constraints)) {
             return MarkerBlock.ProcessingResult.DEFAULT
         }
@@ -74,7 +73,7 @@ class CodeFenceMarkerBlock(
             scheduleProcessingResult(nextLineOffset, MarkerBlock.ProcessingResult.DEFAULT)
         } else {
             val contentRange = min(
-                pos.offset + 1 + constraints.getCharsEaten(pos.currentLine),
+                pos.offset + 1 + nextLineConstraints.getCharsEaten(pos.currentLine),
                 nextLineOffset
             )..nextLineOffset
             if (contentRange.first < contentRange.last) {

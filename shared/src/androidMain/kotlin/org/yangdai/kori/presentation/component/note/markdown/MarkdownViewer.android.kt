@@ -9,6 +9,7 @@ import android.print.PrintManager
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -20,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import org.yangdai.kori.presentation.component.dialog.ImageViewerDialog
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.Placeholders
+import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.coroutineCancellationToken
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.createScrollToOffsetScript
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.escaped
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.processMarkdown
@@ -75,54 +79,74 @@ actual fun MarkdownViewer(
     }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var wvClient by remember { mutableStateOf<WVClient?>(null) }
+    var webViewKey by remember { mutableIntStateOf(0) }
+    val renderProcessGone = remember { mutableStateOf(false) }
+    val fallbackPageLoaded = remember { MutableStateFlow(false) }
+    val pageLoaded by (wvClient?.pageLoaded
+        ?: fallbackPageLoaded).collectAsStateWithLifecycle(false)
     var clickedImageUrl by remember { mutableStateOf<String?>(null) }
 
-    AndroidView(
-        modifier = modifier,
-        factory = {
-            WebView(it).apply {
-                setBackgroundColor(Color.Transparent.toArgb())
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                clipToOutline = true
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                webView = this
-                wvClient = WVClient(it)
-                webViewClient = wvClient!!
-                isVerticalScrollBarEnabled = true
-                isHorizontalScrollBarEnabled = false
-                settings.apply {
-                    allowFileAccess = true
-                    allowContentAccess = true
-                    domStorageEnabled = true
-                    javaScriptEnabled = true
-                    loadsImagesAutomatically = true
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = false
+    key(webViewKey) {
+        AndroidView(
+            modifier = modifier,
+            factory = { context ->
+                WebView(context).apply {
+                    setBackgroundColor(Color.Transparent.toArgb())
+                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    clipToOutline = true
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webView = this
+                    val client = WVClient(context) {
+                        // Renderer died (crash or OOM). Returning true keeps the app alive;
+                        // recreate the WebView so rendering can continue.
+                        renderProcessGone.value = true
+                        webView = null
+                        wvClient = null
+                        webViewKey++
+                    }
+                    wvClient = client
+                    webViewClient = client
+                    isVerticalScrollBarEnabled = true
+                    isHorizontalScrollBarEnabled = false
+                    settings.apply {
+                        allowFileAccess = true
+                        allowContentAccess = true
+                        domStorageEnabled = true
+                        javaScriptEnabled = true
+                        loadsImagesAutomatically = true
+                        builtInZoomControls = true
+                        displayZoomControls = false
+                        useWideViewPort = true
+                        loadWithOverviewMode = false
+                    }
+                    addJavascriptInterface(
+                        object {
+                            @Suppress("unused")
+                            @JavascriptInterface
+                            fun onImageClick(urlStr: String) {
+                                clickedImageUrl = urlStr
+                            }
+                        },
+                        "imageInterface"
+                    )
                 }
-                addJavascriptInterface(
-                    object {
-                        @Suppress("unused")
-                        @JavascriptInterface
-                        fun onImageClick(urlStr: String) {
-                            clickedImageUrl = urlStr
-                        }
-                    },
-                    "imageInterface"
-                )
+            },
+            onReset = { deadWebView ->
+                if (renderProcessGone.value) {
+                    renderProcessGone.value = false
+                    deadWebView.destroy()
+                } else {
+                    deadWebView.stopLoading()
+                    deadWebView.loadUrl("about:blank")
+                    deadWebView.clearHistory()
+                }
+                webView = null
             }
-        },
-        onReset = {
-            it.stopLoading()
-            it.loadUrl("about:blank")
-            it.clearHistory()
-            webView = null
-        }
-    )
+        )
+    }
 
     LaunchedEffect(webView, template) {
         val currentWebView = webView ?: return@LaunchedEffect
@@ -135,33 +159,31 @@ actual fun MarkdownViewer(
         )
     }
 
-    LaunchedEffect(wvClient?.pageLoaded?.collectAsStateWithLifecycle()?.value) {
+    LaunchedEffect(pageLoaded, webView) {
         val currentWebView = webView ?: return@LaunchedEffect
-        val currentClient = wvClient ?: return@LaunchedEffect
-        if (currentClient.pageLoaded.value) {
-            snapshotFlow { textFieldState.text }
-                .debounce(200L.milliseconds)
-                .mapLatest { markdownText ->
-                    // Escape HTML content for safe injection into a JavaScript template literal
-                    processMarkdown(markdownText.toString()).escaped()
+        if (!pageLoaded) return@LaunchedEffect
+        snapshotFlow { textFieldState.text }
+            .debounce(200L.milliseconds)
+            .mapLatest { markdownText ->
+                processMarkdown(markdownText.toString(), coroutineCancellationToken()).escaped()
+            }
+            .flowOn(Dispatchers.Default)
+            .collect { escapedHtml ->
+                val script = """
+                if (typeof updateMarkdownContent === 'function') {
+                    updateMarkdownContent(`$escapedHtml`);
+                } else {
+                    console.error('updateMarkdownContent function not found');
                 }
-                .flowOn(Dispatchers.Default)
-                .collect { escapedHtml ->
-                    val script = """
-                    if (typeof updateMarkdownContent === 'function') {
-                        updateMarkdownContent(`$escapedHtml`);
-                    } else {
-                        console.error('updateMarkdownContent function not found');
-                    }
-                """.trimIndent()
-                    currentWebView.evaluateJavascript(script, null)
-                }
-        }
+            """.trimIndent()
+                currentWebView.evaluateJavascript(script, null)
+            }
     }
 
     LaunchedEffect(firstVisibleCharPositon, webView) {
         webView?.let {
-            val script = firstVisibleCharPositon.createScrollToOffsetScript()
+            val source = MarkdownSource.from(textFieldState.text)
+            val script = firstVisibleCharPositon.createScrollToOffsetScript(source)
             it.evaluateJavascript(script, null)
         }
     }
@@ -181,18 +203,51 @@ actual fun MarkdownViewer(
     }
 }
 
-private class WVClient(context: Context) : WebViewClient() {
+private class WVClient(
+    context: Context,
+    private val onRenderProcessGone: () -> Unit
+) : WebViewClient() {
 
     private val _pageLoaded = MutableStateFlow(false)
     val pageLoaded = _pageLoaded.asStateFlow()
 
     private val assetLoader = WebViewAssetLoader.Builder()
-        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+        // composeResources/files is packaged under this namespace in the APK assets.
+        // Map /assets/ to it so the HTML template's /assets/... paths keep working
+        // without keeping a duplicate copy in androidMain/assets.
+        .addPathHandler("/assets/") { path ->
+            val assetPath = "$COMPOSE_FILES_ASSET_PREFIX$path"
+            try {
+                val stream = context.assets.open(assetPath)
+                WebResourceResponse(mimeForPath(path), null, stream)
+            } catch (_: Exception) {
+                // Return an empty 404 so WebView does not fall back to the network.
+                WebResourceResponse(null, null, null)
+            }
+        }
         .addPathHandler(
             "/files/",
             WebViewAssetLoader.InternalStoragePathHandler(context, File(context.filesDir, ""))
         )
         .build()
+
+    private fun mimeForPath(path: String): String = when (path.substringAfterLast('.', "")) {
+        "css" -> "text/css"
+        "js" -> "application/javascript"
+        "woff" -> "font/woff"
+        "woff2" -> "font/woff2"
+        "ttf" -> "font/ttf"
+        "html", "htm" -> "text/html"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "svg" -> "image/svg+xml"
+        else -> "application/octet-stream"
+    }
+
+    companion object {
+        private const val COMPOSE_FILES_ASSET_PREFIX =
+            "composeResources/kori.shared.generated.resources/files/"
+    }
 
     private val customTabsIntent = CustomTabsIntent.Builder().setShowTitle(true).build()
 
@@ -219,6 +274,14 @@ private class WVClient(context: Context) : WebViewClient() {
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
         _pageLoaded.value = true
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        // Returning false (the default) makes the system kill the whole app.
+        // detail.didCrash() distinguishes a crash from an OOM kill; both need a fresh WebView.
+        _pageLoaded.value = false
+        onRenderProcessGone()
+        return true
     }
 }
 

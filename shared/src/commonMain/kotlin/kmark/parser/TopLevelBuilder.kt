@@ -5,7 +5,12 @@ import kmark.MarkdownTokenTypes
 import kmark.ast.ASTNode
 import kmark.ast.ASTNodeBuilder
 
-class TopLevelBuilder(nodeBuilder: ASTNodeBuilder) : TreeBuilder(nodeBuilder) {
+class TopLevelBuilder(
+    nodeBuilder: ASTNodeBuilder,
+    cancellationToken: CancellationToken
+) : TreeBuilder(nodeBuilder, cancellationToken) {
+    @Deprecated("Use constructor with CancellationToken")
+    constructor(nodeBuilder: ASTNodeBuilder) : this(nodeBuilder, CancellationToken.NonCancellable)
 
     override fun flushEverythingBeforeEvent(
         event: MyEvent,
@@ -38,15 +43,15 @@ class TopLevelBuilder(nodeBuilder: ASTNodeBuilder) : TreeBuilder(nodeBuilder) {
             currentNodeChildren.firstOrNull()?.startTokenIndex ?: endOffset
         )
 
-        for (i in 1..<currentNodeChildren.size) {
-            val prev = currentNodeChildren[i - 1]
-            val next = currentNodeChildren[i]
+        for (i in 1 until currentNodeChildren.size) {
+            val prev = currentNodeChildren.get(i - 1)
+            val next = currentNodeChildren.get(i)
 
             childrenWithWhitespaces.add(prev.astNode)
 
             addRawTokens(childrenWithWhitespaces, prev.endTokenIndex, next.startTokenIndex)
         }
-        if (!currentNodeChildren.isEmpty()) {
+        if (currentNodeChildren.isNotEmpty()) {
             childrenWithWhitespaces.add(currentNodeChildren.last().astNode)
             addRawTokens(
                 childrenWithWhitespaces,

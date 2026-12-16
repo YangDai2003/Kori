@@ -454,7 +454,7 @@ private data class HeaderNode(
             return if (text.isBlank()) HeaderNode("", 0, IntRange.EMPTY)
             else withContext(Dispatchers.Default) {
                 val root = HeaderNode("", 0, IntRange.EMPTY)
-                val tree = MarkdownDefaults.parser.buildMarkdownTreeFromString(text)
+                val tree = MarkdownDefaults.parser.buildMarkdownTreeFromString(text as CharSequence)
                 val propertiesLineRange = text.getPropertiesLineRange()
                 try {
                     val headerStack = mutableListOf(root)

@@ -14,6 +14,9 @@ interface GeneratedLexer {
     val state: Int
 }
 
-fun <E> ArrayList<E>.push(e: E) = add(e)
+
+fun <E> ArrayList<E>.push(e: E) {
+    add(e)
+}
 
 fun <E> ArrayList<E>.pop(): E = removeAt(lastIndex)

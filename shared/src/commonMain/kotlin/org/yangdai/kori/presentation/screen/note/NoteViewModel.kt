@@ -154,12 +154,7 @@ class NoteViewModel(
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        EditorPaneState(
-            editorWeight = dataStoreRepository.getFloat(
-                Constants.Preferences.EDITOR_WEIGHT,
-                0.5f
-            )
-        )
+        EditorPaneState()
     )
 
     fun changeDefaultEditorWeight(weight: Float) {

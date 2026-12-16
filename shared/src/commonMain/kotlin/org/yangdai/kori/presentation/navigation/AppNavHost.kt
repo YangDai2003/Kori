@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -13,9 +14,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.deeplink.DeepLinkRequest
 import androidx.navigation3.runtime.rememberNavBackStack
 import org.yangdai.kori.presentation.component.dialog.ProgressDialog
 import org.yangdai.kori.presentation.screen.main.MainViewModel
+import org.yangdai.kori.presentation.util.ExternalUriHandler
 
 @Composable
 expect fun AppNavHostCore(
@@ -40,6 +43,13 @@ fun AppNavHost(
             mainViewModel = mainViewModel,
             backStack = backStack
         )
+        val navigate: (Screen) -> Unit = { backStack.add(it) }
+        DisposableEffect(backStack) {
+            ExternalUriHandler.listener = { uri ->
+                AppDeepLinkMatcher.match(DeepLinkRequest(uri))?.key?.let(navigate)
+            }
+            onDispose { ExternalUriHandler.listener = null }
+        }
     }
     val dataActionState by mainViewModel.dataActionState.collectAsStateWithLifecycle()
     ProgressDialog(dataActionState) { mainViewModel.cancelDataAction() }

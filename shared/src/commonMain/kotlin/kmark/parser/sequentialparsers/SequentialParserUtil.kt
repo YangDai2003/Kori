@@ -20,17 +20,17 @@ class SequentialParserUtil {
             val result = ArrayList<IntRange>()
             var lastStart = textRange.first
 
-            val rangeEnd = textRange.last
-            for (i in lastStart..<rangeEnd) {
+            val R = textRange.last
+            for (i in lastStart..R - 1) {
                 if (tokensCache.Iterator(i).type == MarkdownTokenTypes.BLOCK_QUOTE) {
                     if (lastStart < i) {
-                        result.add(lastStart..<i)
+                        result.add(lastStart..i - 1)
                     }
                     lastStart = i + 1
                 }
             }
-            if (lastStart < rangeEnd) {
-                result.add(lastStart..rangeEnd)
+            if (lastStart < R) {
+                result.add(lastStart..R)
             }
             return result
         }

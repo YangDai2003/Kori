@@ -32,13 +32,14 @@ object Compat {
         codePointOffset: Int
     ): Int {
         val length = seq.length
-        if (index !in 0..length) {
+        if (index < 0 || index > length) {
             throw IndexOutOfBoundsException()
         }
 
         var x = index
         if (codePointOffset >= 0) {
-            var i = 0
+            var i: Int
+            i = 0
             while (x < length && i < codePointOffset) {
                 if (seq[x++].isHighSurrogate() && x < length &&
                     seq[x].isLowSurrogate()
@@ -51,7 +52,8 @@ object Compat {
                 throw IndexOutOfBoundsException()
             }
         } else {
-            var i: Int = codePointOffset
+            var i: Int
+            i = codePointOffset
             while (x > 0 && i < 0) {
                 if (seq[--x].isLowSurrogate() && x > 0 &&
                     seq[x - 1].isHighSurrogate()

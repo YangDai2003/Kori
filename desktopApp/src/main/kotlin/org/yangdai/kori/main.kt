@@ -72,16 +72,27 @@ import java.awt.Desktop
 import java.awt.Dimension
 import kotlin.time.Duration.Companion.milliseconds
 
-fun main() {
+fun main(args: Array<String>) {
     System.setProperty("compose.interop.blending", "true")
     System.setProperty("compose.swing.render.on.graphics", "true")
+    val osName = System.getProperty("os.name").lowercase()
+    if ("mac" in osName) {
+        System.setProperty("skiko.rendering.macos.metalSynchronousLiveResize", "true")
+    }
+    if ("windows" in osName) {
+        System.setProperty("skiko.rendering.windows.direct3DSynchronousLiveResize", "true")
+    }
     initKoin()
-    try {
-        Desktop.getDesktop().setOpenURIHandler { event ->
-            ExternalUriHandler.onNewUri(event.uri.toString())
+    if ("mac" in osName) {
+        try {
+            Desktop.getDesktop().setOpenURIHandler { event ->
+                ExternalUriHandler.onNewUri(event.uri.toString())
+            }
+        } catch (_: UnsupportedOperationException) {
+            println("setOpenURIHandler is unsupported")
         }
-    } catch (_: UnsupportedOperationException) {
-        println("setOpenURIHandler is unsupported")
+    } else {
+        args.firstOrNull()?.let(ExternalUriHandler::onNewUri)
     }
     application {
         val backStack = remember { createAppBackStack() }

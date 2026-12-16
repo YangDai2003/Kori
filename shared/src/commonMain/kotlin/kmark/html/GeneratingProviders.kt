@@ -1,9 +1,8 @@
 package kmark.html
 
+import kmark.IElementType
 import kmark.MarkdownElementTypes
 import kmark.MarkdownTokenTypes
-import kmark.MarkdownTokenTypes.Companion.ATX_CONTENT
-import kmark.MarkdownTokenTypes.Companion.SETEXT_CONTENT
 import kmark.ast.ASTNode
 import kmark.ast.LeafASTNode
 import kmark.ast.accept
@@ -71,6 +70,7 @@ open class SimpleTagProvider(val tagName: String) : OpenCloseGeneratingProvider(
     ) {
         visitor.consumeTagClose(tagName)
     }
+
 }
 
 open class SimpleTagWithLinkProvider(val tagName: String) : OpenCloseGeneratingProvider() {
@@ -80,11 +80,7 @@ open class SimpleTagWithLinkProvider(val tagName: String) : OpenCloseGeneratingP
         text: String,
         node: ASTNode
     ) {
-        visitor.consumeTagOpen(
-            node,
-            tagName,
-            getPureIdString(node, text)
-        )
+        visitor.consumeTagOpen(node, tagName, getPureIdString(node, text))
     }
 
     override fun closeTag(
@@ -95,42 +91,29 @@ open class SimpleTagWithLinkProvider(val tagName: String) : OpenCloseGeneratingP
         visitor.consumeTagClose(tagName)
     }
 
-    private fun getPureIdString(
-        node: ASTNode,
-        text: String
-    ): String {
+    private fun getPureIdString(node: ASTNode, text: String): String {
         val stringBuilder = StringBuilder()
-        getPureIdStringDfs(
-            node,
-            text,
-            stringBuilder
-        )
-        val idValue = normalizeText(stringBuilder.toString())
-        return "id = \"$idValue\""
+        getPureIdStringDfs(node, text, stringBuilder)
+        return "id = \"${normalizeText(stringBuilder.toString())}\""
     }
 
     private val allowedCharacters: Regex = Regex("[\\w\\-_]+")
 
     private fun normalizeText(text: String): String {
         val firstPassNormalising = text.trim().lowercase().replace(" ", "-")
-        return allowedCharacters.findAll(firstPassNormalising)
-            .joinToString("") { it.value }
+        return allowedCharacters.findAll(firstPassNormalising).joinToString("") { it.value }
     }
 
-    private fun getPureIdStringDfs(
-        node: ASTNode,
-        text: String,
-        stringBuilder: StringBuilder
-    ) {
-        if (node.type in listOf(SETEXT_CONTENT, ATX_CONTENT)) {
+    private fun getPureIdStringDfs(node: ASTNode, text: String, stringBuilder: StringBuilder) {
+        if (node.type in listOf(
+                MarkdownTokenTypes.SETEXT_CONTENT,
+                MarkdownTokenTypes.ATX_CONTENT
+            )
+        ) {
             stringBuilder.append(text.substring(node.startOffset, node.endOffset))
         } else {
-            for (children in node.children) {
-                getPureIdStringDfs(
-                    children,
-                    text,
-                    stringBuilder
-                )
+            for (child in node.children) {
+                getPureIdStringDfs(child, text, stringBuilder)
             }
         }
     }
@@ -162,6 +145,50 @@ open class SimpleInlineTagProvider(
     }
 }
 
+/**
+ * Trims an equal number of delimiters from the start and end off the children.
+ * Meant to be used to trim surrounding tildes ('~') for strikethroughs.
+ */
+open class EqualDelimiterTrimmingInlineTagProvider(
+    val tagName: String,
+    val delimiterType: IElementType
+) : InlineHolderGeneratingProvider() {
+    override fun openTag(
+        visitor: HtmlGenerator.HtmlGeneratingVisitor,
+        text: String,
+        node: ASTNode
+    ) {
+        visitor.consumeTagOpen(node, tagName)
+    }
+
+    override fun closeTag(
+        visitor: HtmlGenerator.HtmlGeneratingVisitor,
+        text: String,
+        node: ASTNode
+    ) {
+        visitor.consumeTagClose(tagName)
+    }
+
+    override fun childrenToRender(node: ASTNode): List<ASTNode> {
+        if (node.children.isEmpty()) return node.children
+
+        var left = 0
+        var right = node.children.size - 1
+
+        while (
+            node.children[left].type == delimiterType &&
+            node.children[right].type == delimiterType
+        ) {
+            left += 1
+            right -= 1
+
+            if (left >= right) break
+        }
+
+        return node.children.subList(left, right + 1)
+    }
+}
+
 class CodeSpanGeneratingProvider : GeneratingProvider {
     override fun processNode(
         visitor: HtmlGenerator.HtmlGeneratingVisitor,
@@ -170,8 +197,7 @@ class CodeSpanGeneratingProvider : GeneratingProvider {
     ) {
         val nodes = node.children.subList(1, node.children.size - 1)
         val output =
-            nodes.joinToString(separator = "") { HtmlGenerator.leafText(text, it, false) }
-                .trim()
+            nodes.joinToString(separator = "") { HtmlGenerator.leafText(text, it, false) }.trim()
         visitor.consumeTagOpen(node, "code")
         visitor.consumeHtml(output)
         visitor.consumeTagClose("code")
@@ -304,6 +330,7 @@ internal class CodeFenceGeneratingProvider : GeneratingProvider {
         }
 
         var lastChildWasContent = false
+        var isDiff = false
 
         val attributes = ArrayList<String>()
         for (child in childrenToConsider) {
@@ -312,24 +339,35 @@ internal class CodeFenceGeneratingProvider : GeneratingProvider {
                     MarkdownTokenTypes.EOL
                 )
             ) {
-                visitor.consumeHtml(
-                    HtmlGenerator.trimIndents(
-                        HtmlGenerator.leafText(
-                            text,
-                            child,
-                            false
-                        ), indentBefore
-                    )
+                val content = HtmlGenerator.trimIndents(
+                    HtmlGenerator.leafText(text, child, false),
+                    indentBefore
                 )
+                if (isDiff && child.type == MarkdownTokenTypes.CODE_FENCE_CONTENT) {
+                    val lineClass = when {
+                        content.startsWith("+") -> "line-added"
+                        content.startsWith("-") -> "line-deleted"
+                        else -> null
+                    }
+                    if (lineClass != null) {
+                        visitor.consumeTagOpen(child, "span", "class=\"code-line $lineClass\"")
+                        visitor.consumeHtml(content)
+                        visitor.consumeTagClose("span")
+                    } else {
+                        visitor.consumeHtml(content)
+                    }
+                } else {
+                    visitor.consumeHtml(content)
+                }
                 lastChildWasContent = child.type == MarkdownTokenTypes.CODE_FENCE_CONTENT
             }
             if (state == 0 && child.type == MarkdownTokenTypes.FENCE_LANG) {
-                attributes.add(
-                    "class=\"language-${
-                        HtmlGenerator.leafText(text, child).toString().trim()
-                            .split(' ')[0]
-                    }\""
-                )
+                val info = HtmlGenerator.leafText(text, child).toString().trim()
+                val whitespaceIndex = info.indexOfFirst { it.isWhitespace() }
+                val language =
+                    if (whitespaceIndex == -1) info else info.substring(0, whitespaceIndex)
+                isDiff = language == "diff" || language == "patch"
+                attributes.add("class=\"language-$language\"")
             }
             if (state == 0 && child.type == MarkdownTokenTypes.EOL) {
                 visitor.consumeTagOpen(node, "code", *attributes.toTypedArray())
@@ -476,11 +514,35 @@ open class ImageGeneratingProvider(linkMap: LinkMap, baseURI: URI?) :
     }
 
     private fun getPlainTextFrom(node: ASTNode, text: String): CharSequence {
-        return REGEX.replace(node.getTextInNode(text), "")
+        return when {
+            node.type == MarkdownElementTypes.LINK_DESTINATION -> REGEX.replace(
+                node.getTextInNode(
+                    text
+                ), ""
+            )
+
+            node is LeafASTNode -> {
+                if (isMarkupToken(node.type)) "" else HtmlGenerator.leafText(text, node)
+            }
+
+            else -> node.children.joinToString(separator = "") {
+                getPlainTextFrom(it, text)
+            }
+        }
+    }
+
+    private fun isMarkupToken(type: IElementType): Boolean {
+        return type == MarkdownTokenTypes.EMPH ||
+                type == MarkdownTokenTypes.BACKTICK ||
+                type == MarkdownTokenTypes.ESCAPED_BACKTICKS ||
+                type == MarkdownTokenTypes.EXCLAMATION_MARK ||
+                type == MarkdownTokenTypes.LBRACKET ||
+                type == MarkdownTokenTypes.RBRACKET ||
+                type == MarkdownTokenTypes.LPAREN ||
+                type == MarkdownTokenTypes.RPAREN
     }
 
     companion object {
         val REGEX = Regex("[^a-zA-Z0-9 ]")
     }
 }
-

@@ -8,9 +8,9 @@ import kmark.ast.getParentOfType
 import kmark.ast.getTextInNode
 import kmark.flavours.commonmark.CommonMarkFlavourDescriptor
 import kmark.flavours.gfm.lexer._GFMLexer
+import kmark.html.EqualDelimiterTrimmingInlineTagProvider
 import kmark.html.GeneratingProvider
 import kmark.html.HtmlGenerator
-import kmark.html.SimpleInlineTagProvider
 import kmark.html.TrimmingInlineHolderProvider
 import kmark.html.URI
 import kmark.html.entities.EntityConverter
@@ -33,19 +33,51 @@ import kmark.parser.sequentialparsers.impl.ReferenceLinkParser
  * GitHub Markdown spec based flavour, to be used as a base for other flavours.
  *
  * @param useSafeLinks `true` if all rendered links should be checked for XSS and `false` otherwise.
- * See [kmark.html.makeXssSafeDestination]
+ * See [makeXssSafeDestination]
  *
  * @param absolutizeAnchorLinks `true` if anchor links (e.g. `#foo`) should be resolved against `baseURI` and
  * `false` otherwise
  *
  * @param makeHttpsAutoLinks enables use of HTTPS schema for auto links.
+ *
+ * @param useTagFilter `true` if the GFM tagfilter extension should be applied when rendering raw HTML and `false`
+ * otherwise. When enabled, the leading `<` of the disallowed raw HTML tags (`title`, `textarea`, `style`, `xmp`,
+ * `iframe`, `noembed`, `noframes`, `script`, `plaintext`) is replaced with `&lt;`.
+ * See [Disallowed Raw HTML (extension)](https://github.github.com/gfm/#disallowed-raw-html-extension-)
+ *
+ * @param lazyContinuation `true` if an unmarked line may continue a paragraph inside a block quote.
  */
 open class GFMFlavourDescriptor(
-    useSafeLinks: Boolean = false,
+    useSafeLinks: Boolean = true,
     absolutizeAnchorLinks: Boolean = false,
-    private val makeHttpsAutoLinks: Boolean = true
+    private val makeHttpsAutoLinks: Boolean = false,
+    private val useTagFilter: Boolean = false,
+    private val lazyContinuation: Boolean = true,
 ) : CommonMarkFlavourDescriptor(useSafeLinks, absolutizeAnchorLinks) {
-    override val markerProcessorFactory: MarkerProcessorFactory = GFMMarkerProcessor.Factory
+    /**
+     * For ABI compatibility.
+     */
+    constructor(
+        useSafeLinks: Boolean = true,
+        absolutizeAnchorLinks: Boolean = false,
+        makeHttpsAutoLinks: Boolean = false
+    ) : this(useSafeLinks, absolutizeAnchorLinks, makeHttpsAutoLinks, useTagFilter = false)
+
+    constructor(
+        useSafeLinks: Boolean = true,
+        absolutizeAnchorLinks: Boolean = false,
+        makeHttpsAutoLinks: Boolean = false,
+        useTagFilter: Boolean = false,
+    ) : this(
+        useSafeLinks,
+        absolutizeAnchorLinks,
+        makeHttpsAutoLinks,
+        useTagFilter,
+        lazyContinuation = true
+    )
+
+    override val markerProcessorFactory: MarkerProcessorFactory =
+        GFMMarkerProcessor.Factory.withLazyContinuation(lazyContinuation)
 
     override fun createInlinesLexer(): MarkdownLexer {
         return MarkdownLexer(_GFMLexer())
@@ -54,7 +86,13 @@ open class GFMFlavourDescriptor(
     override val sequentialParserManager = object : SequentialParserManager() {
         override fun getParserSequence(): List<SequentialParser> {
             return listOf(
-                AutolinkParser(listOf(MarkdownTokenTypes.AUTOLINK, GFMTokenTypes.GFM_AUTOLINK)),
+                AutolinkParser(
+                    listOf(
+                        MarkdownTokenTypes.AUTOLINK,
+                        MarkdownTokenTypes.EMAIL_AUTOLINK,
+                        GFMTokenTypes.GFM_AUTOLINK
+                    )
+                ),
                 BacktickParser(),
                 MathParser(),
                 ImageParser(),
@@ -62,7 +100,8 @@ open class GFMFlavourDescriptor(
                 ReferenceLinkParser(),
                 EmphasisLikeParser(
                     EmphStrongDelimiterParser(),
-                    StrikeThroughDelimiterParser()
+                    StrikeThroughDelimiterParser(),
+                    HighlightDelimiterParser()
                 )
             )
         }
@@ -72,10 +111,50 @@ open class GFMFlavourDescriptor(
         linkMap: LinkMap,
         baseURI: URI?
     ): Map<IElementType, GeneratingProvider> {
-        return super.createHtmlGeneratingProviders(linkMap, baseURI) + hashMapOf(
-            GFMElementTypes.STRIKETHROUGH to SimpleInlineTagProvider("del", 2, -2),
+        val tagFilterProviders: Map<IElementType, GeneratingProvider> = if (useTagFilter) {
+            hashMapOf(
+                MarkdownElementTypes.HTML_BLOCK to GFMHtmlBlockGeneratingProvider,
+                MarkdownTokenTypes.HTML_TAG to GFMInlineHtmlGeneratingProvider
+            )
+        } else {
+            emptyMap()
+        }
+
+        return super.createHtmlGeneratingProviders(
+            linkMap,
+            baseURI
+        ) + tagFilterProviders + hashMapOf(
+            GFMElementTypes.ALERT to GFMAlertGeneratingProvider(),
+            GFMTokenTypes.ALERT_TITLE to object : GeneratingProvider {
+                override fun processNode(
+                    visitor: HtmlGenerator.HtmlGeneratingVisitor,
+                    text: String,
+                    node: ASTNode
+                ) {
+                    // The title is rendered by GFMAlertGeneratingProvider as part of the alert container.
+                }
+            },
+
+            GFMElementTypes.STRIKETHROUGH to object :
+                EqualDelimiterTrimmingInlineTagProvider("span", GFMTokenTypes.TILDE) {
+                override fun openTag(
+                    visitor: HtmlGenerator.HtmlGeneratingVisitor,
+                    text: String,
+                    node: ASTNode
+                ) {
+                    visitor.consumeTagOpen(node, tagName, "class=\"user-del\"")
+                }
+            },
+
+            GFMElementTypes.HIGHLIGHT to EqualDelimiterTrimmingInlineTagProvider(
+                "mark",
+                GFMTokenTypes.EQUALS
+            ),
+
             GFMElementTypes.TABLE to TablesGeneratingProvider(),
+
             GFMTokenTypes.CELL to TrimmingInlineHolderProvider(),
+            MarkdownTokenTypes.BLOCK_QUOTE to TableAwareBlockQuoteMarkerProvider(),
             MarkdownElementTypes.CODE_SPAN to TableAwareCodeSpanGeneratingProvider(),
 
             GFMTokenTypes.GFM_AUTOLINK to object : GeneratingProvider {
@@ -106,11 +185,7 @@ open class GFMFlavourDescriptor(
                         }
                     }
 
-                    val link = EntityConverter.replaceEntities(
-                        text = linkText,
-                        processEntities = true,
-                        processEscapes = false
-                    )
+                    val link = EntityConverter.replaceEntities(linkText, true, false)
                     val normalizedDestination =
                         LinkMap.normalizeDestination(absoluteLink, false).let {
                             if (useSafeLinks) makeXssSafeDestination(it) else it

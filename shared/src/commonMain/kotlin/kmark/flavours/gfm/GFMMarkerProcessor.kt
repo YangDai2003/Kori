@@ -2,6 +2,7 @@ package kmark.flavours.gfm
 
 import kmark.MarkdownTokenTypes
 import kmark.flavours.commonmark.CommonMarkMarkerProcessor
+import kmark.flavours.gfm.alert.GitHubAlertMarkerProvider
 import kmark.flavours.gfm.table.GitHubTableMarkerProvider
 import kmark.parser.LookaheadText
 import kmark.parser.MarkerProcessor
@@ -11,15 +12,23 @@ import kmark.parser.constraints.CommonMarkdownConstraints
 import kmark.parser.constraints.MarkdownConstraints
 import kmark.parser.constraints.getCharsEaten
 import kmark.parser.markerblocks.MarkerBlockProvider
+import kmark.parser.markerblocks.providers.BlockQuoteProvider
 import kmark.parser.sequentialparsers.SequentialParser
 import kotlin.math.min
 
 class GFMMarkerProcessor(
     productionHolder: ProductionHolder,
-    constraintsBase: CommonMarkdownConstraints
+    constraintsBase: CommonMarkdownConstraints,
+    private val lazyContinuation: Boolean,
 ) : CommonMarkMarkerProcessor(productionHolder, constraintsBase) {
 
-    private val markerBlockProviders = super.getMarkerBlockProviders()
+    constructor(productionHolder: ProductionHolder, constraintsBase: CommonMarkdownConstraints) :
+            this(productionHolder, constraintsBase, lazyContinuation = true)
+
+    private val markerBlockProviders = listOf(GitHubAlertMarkerProvider())
+        .plus(super.getMarkerBlockProviders().map {
+            if (it is BlockQuoteProvider) BlockQuoteProvider(lazyContinuation) else it
+        })
         .plus(listOf(GitHubTableMarkerProvider()))
 
     override fun getMarkerBlockProviders(): List<MarkerBlockProvider<StateInfo>> {
@@ -73,6 +82,17 @@ class GFMMarkerProcessor(
     object Factory : MarkerProcessorFactory {
         override fun createMarkerProcessor(productionHolder: ProductionHolder): MarkerProcessor<*> {
             return GFMMarkerProcessor(productionHolder, GFMConstraints.BASE)
+        }
+
+        internal fun withLazyContinuation(lazyContinuation: Boolean): MarkerProcessorFactory {
+            return if (lazyContinuation) this else ConfiguredFactory(lazyContinuation)
+        }
+    }
+
+    private class ConfiguredFactory(private val lazyContinuation: Boolean) :
+        MarkerProcessorFactory {
+        override fun createMarkerProcessor(productionHolder: ProductionHolder): MarkerProcessor<*> {
+            return GFMMarkerProcessor(productionHolder, GFMConstraints.BASE, lazyContinuation)
         }
     }
 }

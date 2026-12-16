@@ -1,5 +1,6 @@
 package kmark.parser.markerblocks
 
+import kmark.ExperimentalApi
 import kmark.IElementType
 import kmark.parser.LookaheadText
 import kmark.parser.ProductionHolder
@@ -11,9 +12,30 @@ abstract class MarkerBlockImpl(
     protected val marker: ProductionHolder.Marker
 ) : MarkerBlock {
 
+    @ExperimentalApi
+    override val startOffset: Int
+        get() = marker.startPos
+
     private var lastInterestingOffset: Int = -2
 
     private var scheduledResult: MarkerBlock.ProcessingResult? = null
+
+    private var cachedNonWhitespaceLinePos: LookaheadText.Position? = null
+
+    protected fun getFirstNonWhitespaceLinePos(
+        pos: LookaheadText.Position,
+        toSkip: Int
+    ): LookaheadText.Position? {
+        val cachedPos = cachedNonWhitespaceLinePos
+        if (cachedPos != null && cachedPos.offset > pos.offset) {
+            return cachedPos
+        }
+
+        return MarkdownParserUtil.getFirstNonWhitespaceLinePos(pos, toSkip).also {
+            cachedNonWhitespaceLinePos =
+                it?.takeIf { nonWhitespacePos -> nonWhitespacePos.offset > pos.offset }
+        }
+    }
 
     final override fun getNextInterestingOffset(pos: LookaheadText.Position): Int {
         if (scheduledResult != null) {

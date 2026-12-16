@@ -37,6 +37,7 @@ class ListCompositeNode(type: IElementType, children: List<ASTNode>) :
 
                     MarkdownTokenTypes.LIST_BULLET,
                     MarkdownTokenTypes.LIST_NUMBER,
+                    MarkdownTokenTypes.BLOCK_QUOTE,
                     MarkdownTokenTypes.WHITE_SPACE -> {
                         // do nothing;
                     }

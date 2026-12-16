@@ -14,13 +14,15 @@ class ImageParser : SequentialParser {
         var result = SequentialParser.ParsingResultBuilder()
         val delegateIndices = RangesListBuilder()
         var iterator: TokensCache.Iterator = tokens.RangesListIterator(rangesToGlue)
+        val scanIndex by lazy { LinkParserUtil.ScanIndex(tokens, rangesToGlue) }
 
         while (iterator.type != null) {
             if (iterator.type == MarkdownTokenTypes.EXCLAMATION_MARK
                 && iterator.rawLookup(1) == MarkdownTokenTypes.LBRACKET
             ) {
-                val link = InlineLinkParser.parseInlineLink(iterator.advance())
-                    ?: ReferenceLinkParser.parseReferenceLink(iterator.advance())
+                val link =
+                    InlineLinkParser.parseInlineLink(iterator.advance(), scanIndex = scanIndex)
+                        ?: ReferenceLinkParser.parseReferenceLink(iterator.advance(), scanIndex)
 
                 if (link != null) {
                     result = result

@@ -25,14 +25,10 @@ class CodeBlockProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         val blockStart = pos.nextPosition(charsToNonWhitespace)
             ?: return emptyList()
 
-        return if (MarkdownParserUtil.hasCodeBlockIndent(
-                blockStart,
-                stateInfo.currentConstraints
-            )
-        ) {
-            listOf(CodeBlockMarkerBlock(stateInfo.currentConstraints, productionHolder, pos))
+        if (MarkdownParserUtil.hasCodeBlockIndent(blockStart, stateInfo.currentConstraints)) {
+            return listOf(CodeBlockMarkerBlock(stateInfo.currentConstraints, productionHolder, pos))
         } else {
-            emptyList()
+            return emptyList()
         }
     }
 

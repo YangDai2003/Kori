@@ -31,7 +31,7 @@ object MarkdownParserUtil {
 
         while (isClearLine(currentPos)) {
             currentPos = currentPos.nextLinePosition()
-                ?: break//return 5
+                ?: return result + 1 // EOF after a blank line counts as another blank
 
             result++
             if (result > 4) {
@@ -103,7 +103,7 @@ object MarkdownParserUtil {
             val stringAfterConstraints =
                 nextLineConstraints.eatItselfFromString(currentPos.currentLine)
 
-            if (!isEmptyOrSpaces(stringAfterConstraints)) {
+            if (!MarkdownParserUtil.isEmptyOrSpaces(stringAfterConstraints)) {
                 return currentPos
             } else {
                 currentPos = currentPos.nextLinePosition()

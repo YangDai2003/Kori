@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.Placeholders
+import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.coroutineCancellationToken
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.createScrollToOffsetScript
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.escaped
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownDefaults.processMarkdown
@@ -105,6 +106,7 @@ actual fun MarkdownViewer(
     var webView by remember { mutableStateOf<WKWebView?>(null) }
     val navigationDelegate = remember { NavigationDelegate() }
     val schemeHandler = remember { LocalFileSchemeHandler() }
+    val pageLoaded by navigationDelegate.pageLoaded.collectAsStateWithLifecycle(false)
 
     UIKitView(
         factory = {
@@ -135,32 +137,31 @@ actual fun MarkdownViewer(
         currentWebView.loadHTMLString(template, baseURL = NSBundle.mainBundle.resourceURL)
     }
 
-    LaunchedEffect(navigationDelegate.pageLoaded.collectAsStateWithLifecycle().value) {
+    LaunchedEffect(pageLoaded, webView) {
         val currentWebView = webView ?: return@LaunchedEffect
-        if (navigationDelegate.pageLoaded.value) {
-            snapshotFlow { textFieldState.text }
-                .debounce(200L.milliseconds)
-                .mapLatest { markdownText ->
-                    // Escape HTML content for safe injection into a JavaScript template literal
-                    processMarkdown(markdownText.toString()).escaped()
+        if (!pageLoaded) return@LaunchedEffect
+        snapshotFlow { textFieldState.text }
+            .debounce(200L.milliseconds)
+            .mapLatest { markdownText ->
+                processMarkdown(markdownText.toString(), coroutineCancellationToken()).escaped()
+            }
+            .flowOn(Dispatchers.Default)
+            .collect { escapedHtml ->
+                val script = """
+                if (typeof updateMarkdownContent === 'function') {
+                    updateMarkdownContent(`$escapedHtml`);
+                } else {
+                    console.error('updateMarkdownContent function not found');
                 }
-                .flowOn(Dispatchers.Default)
-                .collect { escapedHtml ->
-                    val script = """
-                    if (typeof updateMarkdownContent === 'function') {
-                        updateMarkdownContent(`$escapedHtml`);
-                    } else {
-                        console.error('updateMarkdownContent function not found');
-                    }
-                """.trimIndent()
-                    currentWebView.evaluateJavaScript(script, null)
-                }
-        }
+            """.trimIndent()
+                currentWebView.evaluateJavaScript(script, null)
+            }
     }
 
     LaunchedEffect(firstVisibleCharPositon, webView) {
         webView?.let {
-            val script = firstVisibleCharPositon.createScrollToOffsetScript()
+            val source = MarkdownSource.from(textFieldState.text)
+            val script = firstVisibleCharPositon.createScrollToOffsetScript(source)
             it.evaluateJavaScript(script, null)
         }
     }

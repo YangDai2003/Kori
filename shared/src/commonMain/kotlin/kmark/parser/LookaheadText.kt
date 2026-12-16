@@ -3,14 +3,32 @@ package kmark.parser
 import kmark.lexer.Compat.assert
 import kotlin.math.max
 
-class LookaheadText(private val text: CharSequence) {
-    private val lines: List<String> = text.split('\n')
+class LookaheadText internal constructor(private val text: CharSequence, startOffset: Int) {
+    constructor(text: CharSequence) : this(text, 0)
 
-    val startPosition: Position? = if (text.isNotEmpty())
-        Position(0, -1, -1).nextPosition()
+    // CharSequence.split() always copies each piece into a new String (substring() = subSequence().toString()).
+    // This keeps pieces as CharSequence views via subSequence(), so a bombed/cancellable CharSequence isn't flattened.
+    private val lines = ArrayList<CharSequence>()
+    private var nextLineStart = startOffset
+
+    val startPosition: Position? = if (startOffset < text.length)
+        Position(0, -1, startOffset - 1).nextPosition()
     else
         null
 
+    private fun getLine(lineN: Int): CharSequence? {
+        while (lineN >= lines.size && nextLineStart != -1) {
+            val lineEnd = text.indexOf('\n', nextLineStart)
+            if (lineEnd == -1) {
+                lines.add(text.subSequence(nextLineStart, text.length))
+                nextLineStart = -1
+            } else {
+                lines.add(text.subSequence(nextLineStart, lineEnd))
+                nextLineStart = lineEnd + 1
+            }
+        }
+        return lines.getOrNull(lineN)
+    }
 
     inner class Position internal constructor(
         private val lineN: Int,
@@ -20,7 +38,7 @@ class LookaheadText(private val text: CharSequence) {
 
         val originalText: CharSequence get() = text
 
-        val currentLine = lines[lineN]
+        val currentLine = getLine(lineN)!!
 
         init {
             assert(localPos >= -1 && localPos < currentLine.length)
@@ -29,7 +47,7 @@ class LookaheadText(private val text: CharSequence) {
         override fun toString(): String {
             return "Position: '${
                 if (localPos == -1) {
-                    "\\n$currentLine"
+                    "\\n" + currentLine
                 } else {
                     currentLine.substring(localPos)
                 }
@@ -43,7 +61,7 @@ class LookaheadText(private val text: CharSequence) {
             get() = localPos
 
         val nextLineOffset: Int?
-            get() = if (lineN + 1 < lines.size) {
+            get() = if (getLine(lineN + 1) != null) {
                 globalPos + (currentLine.length - localPos)
             } else {
                 null
@@ -56,18 +74,14 @@ class LookaheadText(private val text: CharSequence) {
             get() = text.subSequence(globalPos, text.length)
 
         val currentLineFromPosition: CharSequence
-            get() = currentLine.substring(offsetInCurrentLine)
+            get() = currentLine.subSequence(offsetInCurrentLine, currentLine.length)
 
-        val nextLine: String?
-            get() = if (lineN + 1 < lines.size) {
-                lines[lineN + 1]
-            } else {
-                null
-            }
+        val nextLine: CharSequence?
+            get() = getLine(lineN + 1)
 
-        val prevLine: String?
+        val prevLine: CharSequence?
             get() = if (lineN > 0) {
-                lines[lineN - 1]
+                getLine(lineN - 1)
             } else {
                 null
             }

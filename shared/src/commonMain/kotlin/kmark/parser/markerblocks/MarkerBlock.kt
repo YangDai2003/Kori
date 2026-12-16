@@ -1,11 +1,15 @@
 package kmark.parser.markerblocks
 
+import kmark.ExperimentalApi
 import kmark.IElementType
 import kmark.parser.LookaheadText
 import kmark.parser.ProductionHolder
 import kmark.parser.constraints.MarkdownConstraints
 
 interface MarkerBlock {
+
+    @ExperimentalApi
+    val startOffset: Int
 
     fun getNextInterestingOffset(pos: LookaheadText.Position): Int
 
@@ -46,7 +50,7 @@ interface MarkerBlock {
             }
         };
 
-        abstract fun doAction(marker: ProductionHolder.Marker, type: IElementType)
+        abstract fun doAction(marker: ProductionHolder.Marker, `type`: IElementType)
     }
 
     enum class EventAction {

@@ -96,7 +96,8 @@ class EmphasisLikeParser(private vararg val parsers: DelimiterParser) : Sequenti
                 if (opener.canOpen && opener.closerIndex < 0 && !violatesRuleOfThree(
                         opener,
                         closer
-                    )
+                    ) &&
+                    parsers.all { it.canMatch(opener, closer) }
                 ) {
                     // If the previous delimiter cannot be an opener, skip the entire sequence in future checks.
                     val lastIndex = when {

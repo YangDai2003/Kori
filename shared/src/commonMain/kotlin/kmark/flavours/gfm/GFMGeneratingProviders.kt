@@ -1,6 +1,7 @@
 package kmark.flavours.gfm
 
 import kmark.MarkdownElementTypes
+import kmark.MarkdownTokenTypes
 import kmark.ast.ASTNode
 import kmark.ast.LeafASTNode
 import kmark.ast.accept
@@ -15,6 +16,43 @@ import kmark.html.InlineHolderGeneratingProvider
 import kmark.html.SimpleTagProvider
 import kmark.html.entities.EntityConverter
 import kmark.lexer.Compat.assert
+
+private val DISALLOWED_RAW_HTML_TAG = Regex(
+    "</?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=\\s|/?>|$)",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun filterDisallowedRawHtml(html: CharSequence): CharSequence =
+    DISALLOWED_RAW_HTML_TAG.replace(html) { "&lt;${it.value.substring(1)}" }
+
+internal object GFMInlineHtmlGeneratingProvider : GeneratingProvider {
+    override fun processNode(
+        visitor: HtmlGenerator.HtmlGeneratingVisitor,
+        text: String,
+        node: ASTNode
+    ) {
+        visitor.consumeHtml(filterDisallowedRawHtml(node.getTextInNode(text)))
+    }
+}
+
+internal object GFMHtmlBlockGeneratingProvider : GeneratingProvider {
+    override fun processNode(
+        visitor: HtmlGenerator.HtmlGeneratingVisitor,
+        text: String,
+        node: ASTNode
+    ) {
+        for (child in node.children) {
+            if (child.type in listOf(
+                    MarkdownTokenTypes.EOL,
+                    MarkdownTokenTypes.HTML_BLOCK_CONTENT
+                )
+            ) {
+                visitor.consumeHtml(filterDisallowedRawHtml(child.getTextInNode(text)))
+            }
+        }
+        visitor.consumeHtml("\n")
+    }
+}
 
 internal class CheckedListItemGeneratingProvider : SimpleTagProvider("li") {
     override fun openTag(
@@ -77,7 +115,7 @@ internal class CheckedListItemGeneratingProvider : SimpleTagProvider("li") {
     }
 
     private fun getIsCheckedString(node: ASTNode?, text: String): String {
-        val isChecked = node?.getTextInNode(text)?.let {
+        var isChecked = node?.getTextInNode(text)?.let {
             it.length > 1 && it[1] != ' '
         } == true
 
@@ -176,6 +214,32 @@ open class TableAwareCodeSpanGeneratingProvider : GeneratingProvider {
     }
 }
 
+/**
+ * A `>` at the start of a GFM table cell is lexed as a [MarkdownTokenTypes.BLOCK_QUOTE] marker token, but block
+ * quotes are not allowed inside table cells. [HtmlGenerator.leafText] blanks out block-quote marker tokens, so
+ * without special handling the `>` would disappear from the rendered cell. Inside a table cell we render the marker
+ * as literal text; anywhere else we keep the default behaviour of dropping the marker.
+ */
+open class TableAwareBlockQuoteMarkerProvider : GeneratingProvider {
+    override fun processNode(
+        visitor: HtmlGenerator.HtmlGeneratingVisitor,
+        text: String,
+        node: ASTNode
+    ) {
+        if (node.getParentOfType(GFMTokenTypes.CELL) == null) {
+            return
+        }
+        val markerText = node.getTextInNode(text).trimStart()
+        visitor.consumeHtml(
+            EntityConverter.replaceEntities(
+                markerText,
+                processEntities = false,
+                processEscapes = false
+            )
+        )
+    }
+}
+
 internal class MathGeneratingProvider(private val inline: Boolean = false) : GeneratingProvider {
     override fun processNode(
         visitor: HtmlGenerator.HtmlGeneratingVisitor,
@@ -186,7 +250,7 @@ internal class MathGeneratingProvider(private val inline: Boolean = false) : Gen
         val output = nodes.joinToString(separator = "") { it.getTextInNode(text) }
             .trimSurroundingBackticksAndWhitespaces()
         visitor.consumeTagOpen(node, "span", "class=\"math\"", "inline = \"$inline\"")
-        visitor.consumeHtml(output)
+        visitor.consumeHtml(EntityConverter.escapeKeepingEntities(output))
         visitor.consumeTagClose("span")
     }
 
@@ -255,7 +319,7 @@ internal class TablesGeneratingProvider : GeneratingProvider {
             visitor.consumeTagClose(cellName)
         }
 
-        for (i in node.children.count { it.type == GFMTokenTypes.CELL }..<alignmentInfo.size) {
+        for (i in node.children.count { it.type == GFMTokenTypes.CELL }..alignmentInfo.size - 1) {
             visitor.consumeHtml("<td></td>")
         }
         visitor.consumeTagClose("tr")
@@ -270,7 +334,7 @@ internal class TablesGeneratingProvider : GeneratingProvider {
         val cells = SPLIT_REGEX.split(separatorRow.getTextInNode(text))
         for (i in cells.indices) {
             val cell = cells[i]
-            if (!cell.isBlank() || i in 1..<cells.lastIndex) {
+            if (!cell.isBlank() || i in 1..cells.lastIndex - 1) {
                 val trimmed = cell.trim()
                 val starts = trimmed.startsWith(':')
                 val ends = trimmed.endsWith(':')
@@ -297,7 +361,7 @@ internal class TablesGeneratingProvider : GeneratingProvider {
     }
 
     companion object {
-        val DEFAULT_ALIGNMENT = Alignment.entries.find { it.isDefault }
+        val DEFAULT_ALIGNMENT = Alignment.values().find { it.isDefault }
             ?: throw IllegalStateException("Must be default alignment")
 
         val SPLIT_REGEX = Regex("\\|")

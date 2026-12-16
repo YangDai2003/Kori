@@ -6,6 +6,7 @@ import kmark.parser.ProductionHolder
 import kmark.parser.constraints.MarkdownConstraints
 import kmark.parser.constraints.eatItselfFromString
 import kmark.parser.constraints.extendsPrev
+import kmark.parser.constraints.isInListItem
 import kmark.parser.markerblocks.MarkerBlock
 import kmark.parser.markerblocks.MarkerBlockProvider
 import kmark.parser.markerblocks.impl.SetextHeaderMarkerBlock
@@ -23,12 +24,18 @@ class SetextHeaderProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
         if (stateInfo.nextConstraints != currentConstaints) {
             return emptyList()
         }
-        return if (MarkerBlockProvider.isStartOfLineWithConstraints(pos, currentConstaints)
+        // An ATX heading or a thematic break can't be the content of a setext heading
+        if (ATX_HEADER_PROVIDER.interruptsParagraph(pos, currentConstaints)
+            || HorizontalRuleProvider.isHorizontalRule(pos.currentLine, pos.offsetInCurrentLine)
+        ) {
+            return emptyList()
+        }
+        if (MarkerBlockProvider.isStartOfLineWithConstraints(pos, currentConstaints)
             && getNextLineFromConstraints(pos, currentConstaints)?.let { REGEX.matches(it) } == true
         ) {
-            listOf(SetextHeaderMarkerBlock(currentConstaints, productionHolder))
+            return listOf(SetextHeaderMarkerBlock(currentConstaints, productionHolder))
         } else {
-            emptyList()
+            return emptyList()
         }
     }
 
@@ -45,14 +52,20 @@ class SetextHeaderProvider : MarkerBlockProvider<MarkerProcessor.StateInfo> {
     ): CharSequence? {
         val line = pos.nextLine ?: return null
         val nextLineConstraints = constraints.applyToNextLine(pos.nextLinePosition())
-        return if (nextLineConstraints.extendsPrev(constraints)) {
-            nextLineConstraints.eatItselfFromString(line)
+        if (nextLineConstraints.extendsPrev(constraints)) {
+            val content = nextLineConstraints.eatItselfFromString(line)
+            if (nextLineConstraints.isInListItem() && content.trim().contentEquals("-")) {
+                return null
+            }
+            return content
         } else {
-            null
+            return null
         }
     }
 
     companion object {
         val REGEX: Regex = Regex("^ {0,3}(-+|=+) *$")
+
+        private val ATX_HEADER_PROVIDER = AtxHeaderProvider()
     }
 }

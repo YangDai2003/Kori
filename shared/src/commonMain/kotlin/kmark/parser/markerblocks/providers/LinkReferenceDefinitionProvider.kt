@@ -22,6 +22,13 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
         }
 
         val matchResult = matchLinkDefinition(pos.originalText, pos.offset) ?: return emptyList()
+        val matchLength = matchResult.last().last - pos.offset + 1
+        val endPosition = pos.nextPosition(matchLength)
+
+        if (endPosition != null && !isEndOfLine(endPosition)) {
+            return emptyList()
+        }
+
         for ((i, range) in matchResult.withIndex()) {
             productionHolder.addProduction(
                 listOf(
@@ -37,12 +44,6 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
             )
         }
 
-        val matchLength = matchResult.last().last - pos.offset + 1
-        val endPosition = pos.nextPosition(matchLength)
-
-        if (endPosition != null && !isEndOfLine(endPosition)) {
-            return emptyList()
-        }
         return listOf(
             LinkReferenceDefinitionMarkerBlock(
                 stateInfo.currentConstraints, productionHolder.mark(),
@@ -59,6 +60,13 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
     }
 
     companion object {
+
+        // Caps label/destination/title scanning so a single unterminated construct can't force
+        // an unbounded scan of the rest of the line (or, for titles, the rest of the document).
+        private const val MAX_LINK_PART_LENGTH = 999
+
+        // The spec asks for at least three levels, cmark and commonmark.js allow 32
+        private const val MAX_PAREN_DEPTH = 32
 
         fun addToRangeAndWiden(range: IntRange, t: Int): IntRange {
             return IntRange(range.first + t, range.last + t + 1)
@@ -82,7 +90,8 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
             offset = destination.last + 1
             offset = passOneNewline(text, offset)
 
-            val title = matchLinkTitle(text, offset)
+            // A title must be separated from the destination, so `<bar>(baz)` has none.
+            val title = if (offset > destination.last + 1) matchLinkTitle(text, offset) else null
 
             val result = ArrayList<IntRange>()
             result.add(linkLabel)
@@ -107,10 +116,12 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
             if (text[offset] == '<') {
                 offset++
                 while (offset < text.length) {
+                    if (offset - start > MAX_LINK_PART_LENGTH)
+                        return null
                     val c = text[offset]
                     if (c == '>')
                         return IntRange(start, offset)
-                    if (c == '<' || c == '>' || isSpaceOrNewline(c))
+                    if (c == '<' || c == '>' || c == '\n')
                         return null
                     if (c == '\\' && offset + 1 < text.length && !isSpaceOrNewline(text[offset + 1]))
                         offset++
@@ -119,27 +130,27 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
                 }
                 return null
             } else {
-                var hasParens = false
+                var parenDepth = 0
                 while (offset < text.length) {
+                    if (offset - start > MAX_LINK_PART_LENGTH)
+                        return null
                     val c = text[offset]
                     if (isSpaceOrNewline(c) || c.code <= 27)
                         break
                     if (c == '(') {
-                        if (hasParens)
-                            break
-                        else
-                            hasParens = true
+                        parenDepth++
+                        if (parenDepth > MAX_PAREN_DEPTH)
+                            return null
                     } else if (c == ')') {
-                        if (!hasParens)
+                        if (parenDepth == 0)
                             break
-                        else
-                            hasParens = false
+                        parenDepth--
                     } else if (c == '\\' && offset + 1 < text.length && !isSpaceOrNewline(text[offset + 1]))
                         offset++
 
                     offset++
                 }
-                return if (start == offset)
+                return if (start == offset || parenDepth != 0)
                     null
                 else
                     IntRange(start, offset - 1)
@@ -161,9 +172,14 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
             var offset = start + 1
             var isBlank = false
             while (offset < text.length) {
+                if (offset - start > MAX_LINK_PART_LENGTH)
+                    return null
                 val c = text[offset]
                 if (c == endDelim)
                     return IntRange(start, offset)
+                // A title in parentheses may contain `(` only if it is escaped
+                if (c == '(' && endDelim == ')')
+                    return null
                 if (c == '\n') {
                     if (isBlank)
                         return null
@@ -190,7 +206,7 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
 
             var seenNonWhitespace = false
 
-            for (i in 1..999) {
+            for (i in 1..MAX_LINK_PART_LENGTH) {
                 if (offset >= text.length)
                     return null
                 var c = text[offset]
@@ -202,6 +218,14 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
                         return null
                     c = text[offset]
                 }
+                // A link label stays in one paragraph, so a blank line ends it.
+                if (isEndOfLine(text, offset, c) && isBlankLine(
+                        text,
+                        offset + 1,
+                        MAX_LINK_PART_LENGTH - i
+                    )
+                )
+                    return null
                 if (!c.isWhitespace()) {
                     seenNonWhitespace = true
                 }
@@ -225,8 +249,26 @@ class LinkReferenceDefinitionProvider : MarkerBlockProvider<MarkerProcessor.Stat
             return offset
         }
 
-        private fun isSpace(c: Char) = c == ' ' || c == '\t'
+        private fun isEndOfLine(text: CharSequence, offset: Int, c: Char): Boolean {
+            return c == '\n' || c == '\r' && (offset + 1 >= text.length || text[offset + 1] != '\n')
+        }
 
-        private fun isSpaceOrNewline(c: Char) = isSpace(c) || c == '\n'
+        private fun isBlankLine(text: CharSequence, start: Int, maxLength: Int): Boolean {
+            val end = minOf(text.length, start + maxLength)
+            var offset = start
+            while (offset < end) {
+                val c = text[offset]
+                if (c == '\n' || c == '\r')
+                    return true
+                if (!isSpace(c))
+                    return false
+                offset++
+            }
+            return end == text.length
+        }
+
+        private inline fun isSpace(c: Char) = c == ' ' || c == '\t'
+
+        private inline fun isSpaceOrNewline(c: Char) = isSpace(c) || c == '\n'
     }
 }

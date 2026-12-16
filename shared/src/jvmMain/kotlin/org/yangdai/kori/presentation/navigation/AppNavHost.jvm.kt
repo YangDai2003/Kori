@@ -1,7 +1,6 @@
 package org.yangdai.kori.presentation.navigation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,8 +23,8 @@ import org.yangdai.kori.presentation.screen.main.MainViewModel
 import org.yangdai.kori.presentation.screen.note.NoteScreen
 import org.yangdai.kori.presentation.screen.settings.SettingsScreen
 import org.yangdai.kori.presentation.screen.template.TemplateScreen
-import org.yangdai.kori.presentation.util.ExternalUriHandler
 import java.io.File
+import java.net.URI
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -49,13 +48,6 @@ actual fun AppNavHostCore(
         entryProvider = entryProvider {
             entry<Screen.Main> {
                 MainScreen(mainViewModel, navigate)
-                DisposableEffect(Unit) {
-                    ExternalUriHandler.listener = { uri ->
-                        if (uri.startsWith("file://")) navigate(Screen.File(uri))
-                        else runCatching { Screen.Note(id = uri) }.onSuccess { navigate(it) }
-                    }
-                    onDispose { ExternalUriHandler.listener = null }
-                }
             }
             entry<Screen.Note> { note ->
                 NoteScreen(
@@ -65,8 +57,13 @@ actual fun AppNavHostCore(
                 )
             }
             entry<Screen.File> { file ->
+                val filePath = if (file.path.startsWith("file://")) {
+                    URI.create(file.path).path
+                } else {
+                    file.path
+                }
                 FileScreen(
-                    viewModel = koinViewModel { parametersOf(PlatformFile(File(file.path))) },
+                    viewModel = koinViewModel { parametersOf(PlatformFile(File(filePath))) },
                     navigateToScreen = navigate,
                     navigateUp = navigateUp
                 )

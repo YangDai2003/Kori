@@ -1,7 +1,10 @@
 package kmark.parser.sequentialparsers.impl
 
+import kmark.MarkdownTokenTypes
 import kmark.flavours.gfm.GFMElementTypes
 import kmark.flavours.gfm.GFMTokenTypes
+import kmark.html.isPunctuation
+import kmark.html.isWhitespace
 import kmark.parser.sequentialparsers.RangesListBuilder
 import kmark.parser.sequentialparsers.SequentialParser
 import kmark.parser.sequentialparsers.TokensCache
@@ -13,30 +16,49 @@ class MathParser : SequentialParser {
     ): SequentialParser.ParsingResult {
         val result = SequentialParser.ParsingResultBuilder()
         val delegateIndices = RangesListBuilder()
-        var iterator: TokensCache.Iterator = tokens.RangesListIterator(rangesToGlue)
+        var linkRangeIndex = 0
+        var skipUntil = -1
+        var iterator = tokens.RangesListIterator(rangesToGlue)
+
+        val ranges = collectLinkRanges(tokens, rangesToGlue)
+        val nextClosers = collectNextClosingIndices(tokens, rangesToGlue, ranges)
 
         while (iterator.type != null) {
-            if (iterator.type == GFMTokenTypes.DOLLAR) {
+            if (iterator.index <= skipUntil) {
+                iterator = iterator.advance()
+                continue
+            }
 
-                val endIterator = findOfSize(iterator.advance(), iterator.length)
+            val endIndex = when {
+                iterator.type != GFMTokenTypes.DOLLAR -> -1
+                canOpenMath(iterator) -> nextClosers[iterator.index]
+                else -> findProtectedMathEnd(tokens, iterator)
+            }
+            if (endIndex != -1) {
+                while (linkRangeIndex < ranges.size && iterator.index > ranges[linkRangeIndex].last) {
+                    linkRangeIndex++
+                }
 
-                if (endIterator != null) {
+                val isInsideLink =
+                    linkRangeIndex < ranges.size && iterator.index >= ranges[linkRangeIndex].first
+                if (!isInsideLink) {
                     if (iterator.length == 1) {
                         result.withNode(
                             SequentialParser.Node(
-                                iterator.index..endIterator.index + 1,
+                                iterator.index..endIndex + 1,
                                 GFMElementTypes.INLINE_MATH
                             )
                         )
                     } else {
                         result.withNode(
                             SequentialParser.Node(
-                                iterator.index..endIterator.index + 1,
+                                iterator.index..endIndex + 1,
                                 GFMElementTypes.BLOCK_MATH
                             )
                         )
                     }
-                    iterator = endIterator.advance()
+                    skipUntil = endIndex
+                    iterator = iterator.advance()
                     continue
                 }
             }
@@ -47,17 +69,104 @@ class MathParser : SequentialParser {
         return result.withFurtherProcessing(delegateIndices.get())
     }
 
-    private fun findOfSize(it: TokensCache.Iterator, length: Int): TokensCache.Iterator? {
-        var iterator = it
-        while (iterator.type != null) {
-            if (iterator.type == GFMTokenTypes.DOLLAR) {
-                if (iterator.length == length) {
-                    return iterator
+    private fun findProtectedMathEnd(
+        tokens: TokensCache,
+        iterator: TokensCache.RangesListIterator
+    ): Int {
+        if (iterator.length != 1 || !isPunctuation(iterator.charLookup(-1)) || iterator.charLookup(1) != '`') {
+            return -1
+        }
+
+        val end = iterator.advance()
+        if (end.type != GFMTokenTypes.DOLLAR || end.length != 1 || end.charLookup(-1) != '`' || !canCloseMath(
+                end
+            )
+        ) {
+            return -1
+        }
+
+        // The gap left by the backtick parser can contain multiple code spans
+        val gap = tokens.RangesListIterator(listOf(iterator.index + 1 until end.index))
+        val closingBackticks = BacktickParser.findClosingBackticks(gap)
+        return if (closingBackticks?.index == end.index - 1) end.index else -1
+    }
+
+    private fun collectNextClosingIndices(
+        tokens: TokensCache,
+        rangesToGlue: List<IntRange>,
+        linkRanges: List<IntRange>,
+    ): IntArray {
+        val result = IntArray(tokens.filteredTokens.size) { -1 }
+        val nextClosingByLength = HashMap<Int, Int>()
+        var linkRangeIndex = linkRanges.lastIndex
+
+        for (range in rangesToGlue.asReversed()) {
+            for (index in range.last downTo range.first) {
+                val iterator = tokens.Iterator(index)
+                if (iterator.type != GFMTokenTypes.DOLLAR) continue
+
+                while (linkRangeIndex >= 0 && index < linkRanges[linkRangeIndex].first) {
+                    linkRangeIndex--
+                }
+                val isInsideLink = linkRangeIndex >= 0 && index <= linkRanges[linkRangeIndex].last
+
+                result[index] = nextClosingByLength[iterator.length] ?: -1
+                if (!isInsideLink && canCloseMath(iterator)) {
+                    nextClosingByLength[iterator.length] = index
                 }
             }
+        }
+        return result
+    }
 
+    private fun canOpenMath(iterator: TokensCache.Iterator): Boolean {
+        val previous = iterator.charLookup(-1)
+        if (previous.isWordCharacter() || isPunctuation(previous)) {
+            return false
+        }
+        return iterator.isBlockDelimiter() || !isWhitespace(iterator.charLookup(1))
+    }
+
+    private fun canCloseMath(iterator: TokensCache.Iterator): Boolean {
+        if (iterator.charLookup(1).isWordCharacter()) {
+            return false
+        }
+        return iterator.isBlockDelimiter() || !isWhitespace(iterator.charLookup(-1))
+    }
+
+    /**
+     * A `$$` delimiter starts a block, not a flanking run.
+     * GFM permits a space or a new line inside `$$ ... $$`, so a block delimiter
+     * does not check the adjacent character for a white space.
+     */
+    private fun TokensCache.Iterator.isBlockDelimiter(): Boolean {
+        return length > 1
+    }
+
+    private fun collectLinkRanges(
+        tokens: TokensCache,
+        rangesToGlue: List<IntRange>
+    ): List<IntRange> {
+        val result = ArrayList<IntRange>()
+        val scanIndex by lazy { LinkParserUtil.ScanIndex(tokens, rangesToGlue) }
+        var iterator: TokensCache.Iterator = tokens.RangesListIterator(rangesToGlue)
+
+        while (iterator.type != null) {
+            if (iterator.type == MarkdownTokenTypes.LBRACKET) {
+                val link = InlineLinkParser.parseInlineLink(iterator, scanIndex = scanIndex)
+                    ?: ReferenceLinkParser.parseReferenceLink(iterator, scanIndex)
+                if (link != null) {
+                    result.add(iterator.index..link.iteratorPosition.index)
+                    iterator = link.iteratorPosition.advance()
+                    continue
+                }
+            }
             iterator = iterator.advance()
         }
-        return null
+        return result
+    }
+
+    private fun Char.isWordCharacter(): Boolean {
+        return isLetterOrDigit() || this == '_'
     }
 }

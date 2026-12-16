@@ -6,6 +6,7 @@ import kmark.parser.constraints.getCharsEaten
 import kmark.parser.markerblocks.MarkerBlock
 import kmark.parser.markerblocks.MarkerBlockProvider
 import kmark.parser.markerblocks.impl.ParagraphMarkerBlock
+import kmark.parser.markerblocks.providers.BlockQuoteProvider
 
 abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
     private val productionHolder: ProductionHolder,
@@ -15,6 +16,12 @@ abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
     protected val NO_BLOCKS: List<MarkerBlock> = emptyList()
 
     protected val markersStack: MutableList<MarkerBlock> = ArrayList()
+
+    internal val markersStackSnapshot: List<MarkerBlock>
+        get() = markersStack.toList()
+
+    internal val hasOpenBlocks: Boolean
+        get() = markersStack.isNotEmpty()
 
     protected var topBlockConstraints: MarkdownConstraints = startConstraints
 
@@ -30,13 +37,32 @@ abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
         productionHolder: ProductionHolder
     )
 
+    /**
+     * Adds the tokens for the markers of the already opened blocks (e.g. `>` of a block quote) which [constraints]
+     * continue on the line after [pos]. [pos] is at the end of the previous line, and the tokens should stay
+     * within the first `constraints.charsEaten` characters of [LookaheadText.Position.currentLine].
+     */
+    protected open fun populateContinuedConstraintsTokens(
+        pos: LookaheadText.Position,
+        constraints: MarkdownConstraints,
+        productionHolder: ProductionHolder
+    ) {
+    }
+
     private var nextInterestingPosForExistingMarkers: Int = -1
 
     private val interruptsParagraph: (LookaheadText.Position, MarkdownConstraints) -> Boolean =
         { position, constraints ->
+            // The paragraph is the top block while it processes a token
+            val paragraphConstraints = topBlockConstraints
             var result = false
             for (provider in getMarkerBlockProviders()) {
-                if (provider.interruptsParagraph(position, constraints)) {
+                if (provider.interruptsParagraph(position, constraints)
+                    || provider is BlockQuoteProvider && provider.endsParagraph(
+                        constraints,
+                        paragraphConstraints
+                    )
+                ) {
                     result = true
                     break
                 }
@@ -106,6 +132,12 @@ abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
             if (delta > 0) {
                 if (pos.offsetInCurrentLine != -1 && stateInfo.nextConstraints.indent <= topBlockConstraints.indent) {
                     populateConstraintsTokens(pos, stateInfo.nextConstraints, productionHolder)
+                } else if (pos.offsetInCurrentLine == -1 && delta > 1) {
+                    populateContinuedConstraintsTokens(
+                        pos,
+                        stateInfo.nextConstraints,
+                        productionHolder
+                    )
                 }
                 return pos.nextPosition(delta)
             }
@@ -143,7 +175,7 @@ abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
                 continue
             }
 
-            val markerBlock = markersStack[index]
+            val markerBlock = markersStack.get(index)
             val processingResult = markerBlock.processToken(pos, stateInfo.currentConstraints)
             if (processingResult == MarkerBlock.ProcessingResult.PASS) {
                 continue
@@ -177,7 +209,7 @@ abstract class MarkerProcessor<T : MarkerProcessor.StateInfo>(
         if (childrenAction != MarkerBlock.ClosingAction.NOTHING) {
             var latterIndex = markersStack.size - 1
             while (latterIndex > index) {
-                val result = markersStack[latterIndex].acceptAction(childrenAction)
+                val result = markersStack.get(latterIndex).acceptAction(childrenAction)
                 assert(result) { "If closing action is not NOTHING, marker should be gone" }
 
                 markersStack.removeAt(latterIndex)

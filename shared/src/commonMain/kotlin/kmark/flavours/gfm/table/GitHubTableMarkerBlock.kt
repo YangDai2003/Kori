@@ -6,6 +6,7 @@ import kmark.parser.LookaheadText
 import kmark.parser.ProductionHolder
 import kmark.parser.constraints.MarkdownConstraints
 import kmark.parser.constraints.eatItselfFromString
+import kmark.parser.constraints.extendsPrev
 import kmark.parser.constraints.getCharsEaten
 import kmark.parser.markerblocks.MarkerBlock
 import kmark.parser.markerblocks.MarkerBlockImpl
@@ -37,12 +38,19 @@ class GitHubTableMarkerBlock(
         currentConstraints: MarkdownConstraints
     ): MarkerBlock.ProcessingResult {
         currentLine++
+        val lineConstraints = constraints.applyToNextLine(pos)
+        if (!lineConstraints.extendsPrev(constraints)) {
+            return MarkerBlock.ProcessingResult.DEFAULT
+        }
         // That means it's table header separator line
         if (currentLine == 1) {
+            val line = lineConstraints.eatItselfFromString(pos.currentLine)
+            val separatorStart = pos.offset + 1 + lineConstraints.getCharsEaten(pos.currentLine) +
+                    GitHubTableMarkerProvider.passWhiteSpaces(line, 0)
             productionHolder.addProduction(
                 listOf(
                     SequentialParser.Node(
-                        pos.offset + 1..pos.nextLineOrEofOffset,
+                        separatorStart..pos.nextLineOrEofOffset,
                         GFMTokenTypes.TABLE_SEPARATOR
                     )
                 )
@@ -54,7 +62,7 @@ class GitHubTableMarkerBlock(
         if (!isProbablyTableLine(line)) {
             return MarkerBlock.ProcessingResult.DEFAULT
         }
-        val cellsAndSeps = fillCells(pos)
+        val cellsAndSeps = fillCells(pos, lineConstraints)
         if (cellsAndSeps.isEmpty()) {
             return MarkerBlock.ProcessingResult.DEFAULT
         }
@@ -80,21 +88,24 @@ class GitHubTableMarkerBlock(
 
     override fun allowsSubBlocks() = false
 
-    private fun fillCells(pos: LookaheadText.Position): List<SequentialParser.Node> {
+    private fun fillCells(
+        pos: LookaheadText.Position,
+        lineConstraints: MarkdownConstraints = constraints
+    ): List<SequentialParser.Node> {
         val result = ArrayList<SequentialParser.Node>()
 
         var offset = pos.offset
         if (pos.offsetInCurrentLine == -1) {
-            offset += 1 + constraints.getCharsEaten(pos.currentLine)
+            offset += 1 + lineConstraints.getCharsEaten(pos.currentLine)
         }
 
-        val line = constraints.eatItselfFromString(pos.currentLine)
+        val line = lineConstraints.eatItselfFromString(pos.currentLine)
 
         val cells = splitByPipes(line)
         var cellNodesAdded = 0
         for (i in cells.indices) {
             val cell = cells[i]
-            if (!cell.isBlank() || i in 1..<cells.lastIndex) {
+            if (!cell.isBlank() || i in 1..cells.lastIndex - 1) {
                 result.add(SequentialParser.Node(offset..offset + cell.length, GFMTokenTypes.CELL))
                 cellNodesAdded++
             }

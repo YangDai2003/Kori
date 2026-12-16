@@ -8,23 +8,34 @@ import kmark.ast.ASTNode
 import kmark.flavours.gfm.GFMElementTypes
 import kmark.flavours.gfm.GFMFlavourDescriptor
 import kmark.flavours.gfm.GFMTokenTypes
+import kmark.parser.CancellationToken
 import kmark.parser.MarkdownParser
 import org.yangdai.kori.presentation.component.note.markdown.MarkdownFormat
+import org.yangdai.kori.presentation.component.note.markdown.MarkdownSource
+import org.yangdai.kori.presentation.component.note.markdown.withOriginalOffsets
 
 fun buildMarkdownAnnotatedString(text: String): AnnotatedString {
 
     if (text.isEmpty()) return AnnotatedString("")
     val flavor = GFMFlavourDescriptor()
-    val parser = MarkdownParser(flavor)
-    val rootNode = parser.buildMarkdownTreeFromString(text)
+    val parser = MarkdownParser(flavor, true, CancellationToken.NonCancellable)
+    // kmark requires LF endings; parse normalized text and map offsets back to the
+    // original text, which is what we append and style below.
+    val source = MarkdownSource.from(text)
+    val rootNode = parser.buildMarkdownTreeFromString(source.text as CharSequence)
 
     return buildAnnotatedString {
         append(text)
-        visitNode(rootNode, text)
+        visitNode(rootNode, text, source)
     }
 }
 
-private fun AnnotatedString.Builder.visitNode(node: ASTNode, originalText: String) {
+private fun AnnotatedString.Builder.visitNode(
+    rawNode: ASTNode,
+    originalText: String,
+    source: MarkdownSource
+) {
+    val node = rawNode.withOriginalOffsets(source)
     var handleChildrenRecursively = true
 
     when (node.type) {
@@ -67,11 +78,24 @@ private fun AnnotatedString.Builder.visitNode(node: ASTNode, originalText: Strin
         }
 
         GFMElementTypes.STRIKETHROUGH -> {
+            val delim = MarkdownFormat.strikeDelimiterLength(node)
+            addStyle(MarkdownFormat.marker, node.startOffset, node.startOffset + delim)
+            addStyle(MarkdownFormat.marker, node.endOffset - delim, node.endOffset)
+            if (node.endOffset > node.startOffset + delim * 2) { //确保中间有文本
+                addStyle(
+                    MarkdownFormat.strikethroughStyle,
+                    node.startOffset + delim,
+                    node.endOffset - delim
+                )
+            }
+        }
+
+        GFMElementTypes.HIGHLIGHT -> {
             addStyle(MarkdownFormat.marker, node.startOffset, node.startOffset + 2)
             addStyle(MarkdownFormat.marker, node.endOffset - 2, node.endOffset)
             if (node.endOffset > node.startOffset + 4) { //确保中间有文本
                 addStyle(
-                    MarkdownFormat.strikethroughStyle,
+                    MarkdownFormat.highlightStyle,
                     node.startOffset + 2,
                     node.endOffset - 2
                 )
@@ -221,24 +245,31 @@ private fun AnnotatedString.Builder.visitNode(node: ASTNode, originalText: Strin
             addStyle(MarkdownFormat.urlStyle, node.startOffset, node.endOffset)
         }
 
+        /*---GitHub Alert---*/
+        GFMElementTypes.ALERT -> {
+            val titleNode = node.children.firstOrNull { it.type == GFMTokenTypes.ALERT_TITLE }
+            if (titleNode != null) {
+                val marker = originalText.substring(titleNode.startOffset, titleNode.endOffset)
+                val style = MarkdownFormat.alertStyle(marker)
+                if (style != null) {
+                    addStyle(style, titleNode.startOffset, titleNode.endOffset)
+                    addStyle(MarkdownFormat.marker, node.startOffset, titleNode.startOffset)
+                }
+            }
+        }
+
         /*---BlockQuote---*/
         MarkdownElementTypes.BLOCK_QUOTE -> {
             val text = originalText.substring(node.startOffset, node.endOffset)
             MarkdownFormat.githubAlertRegex.findAll(text).forEach { match ->
-                val alertType = match.groupValues[2]
-                val style = when (alertType) {
-                    "NOTE" -> MarkdownFormat.noteStyle
-                    "TIP" -> MarkdownFormat.tipStyle
-                    "IMPORTANT" -> MarkdownFormat.importantStyle
-                    "WARNING" -> MarkdownFormat.warningStyle
-                    "CAUTION" -> MarkdownFormat.cautionStyle
-                    else -> return@forEach
+                val style = MarkdownFormat.alertStyle(match.groupValues[1])
+                if (style != null) {
+                    addStyle(
+                        style,
+                        node.startOffset + match.range.first,
+                        node.startOffset + match.range.last + 1
+                    )
                 }
-                addStyle(
-                    style,
-                    node.startOffset + match.range.first,
-                    node.startOffset + match.range.last + 1
-                )
             }
         }
 
@@ -248,8 +279,8 @@ private fun AnnotatedString.Builder.visitNode(node: ASTNode, originalText: Strin
     }
 
     if (handleChildrenRecursively) {
-        node.children.forEach { child ->
-            visitNode(child, originalText)
+        rawNode.children.forEach { child ->
+            visitNode(child, originalText, source)
         }
     }
 }
