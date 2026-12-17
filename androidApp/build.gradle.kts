@@ -24,14 +24,15 @@ android {
         applicationId = "org.yangdai.kori"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 119
-        versionName = "1.1.9"
+        versionCode = 120
+        versionName = "1.2.0"
     }
 
     splits {
         abi {
             // 构建 App Bundle 时禁用 ABI 拆分，规避 AGP 8.9+ 的重复匹配问题
             val isBuildingBundle =
+                //noinspection WrongGradleMethod
                 gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
             isEnable = !isBuildingBundle
             reset()
@@ -60,7 +61,7 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                rootProject.file("proguard-rules.pro")
+                "proguard-rules.pro"
             )
         }
     }
@@ -82,6 +83,7 @@ androidComponents {
             val abi = output.filters
                 .firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
                 ?.identifier ?: "universal"
+            @Suppress("UnstableApiUsage")
             output.outputFileName.set(
                 "Kori-android-$abi-${output.versionName.get()}-${variant.name}.apk"
             )

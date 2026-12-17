@@ -85,11 +85,17 @@ fun main(args: Array<String>) {
     initKoin()
     if ("mac" in osName) {
         try {
-            Desktop.getDesktop().setOpenURIHandler { event ->
+            val desktop = Desktop.getDesktop()
+            desktop.setOpenURIHandler { event ->
                 ExternalUriHandler.onNewUri(event.uri.toString())
             }
+            desktop.setOpenFileHandler { event ->
+                event.files.forEach { file ->
+                    ExternalUriHandler.onNewUri(file.toURI().toString())
+                }
+            }
         } catch (_: UnsupportedOperationException) {
-            println("setOpenURIHandler is unsupported")
+            println("Desktop open handlers are unsupported")
         }
     } else {
         args.firstOrNull()?.let(ExternalUriHandler::onNewUri)
