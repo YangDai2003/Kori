@@ -104,6 +104,7 @@ actual fun MarkdownViewer(
     }
 
     var webView by remember { mutableStateOf<WKWebView?>(null) }
+    var loadedTemplate by remember { mutableStateOf(template) }
     val navigationDelegate = remember { NavigationDelegate() }
     val schemeHandler = remember { LocalFileSchemeHandler() }
     val pageLoaded by navigationDelegate.pageLoaded.collectAsStateWithLifecycle(false)
@@ -121,7 +122,11 @@ actual fun MarkdownViewer(
                 this.navigationDelegate = navigationDelegate // Handle link clicks
                 this.scrollView.showsVerticalScrollIndicator = true
                 this.scrollView.showsHorizontalScrollIndicator = false
-            }.also { webView = it }
+            }.also { wv ->
+                webView = wv
+                loadedTemplate = template
+                wv.loadHTMLString(template, baseURL = NSBundle.mainBundle.resourceURL)
+            }
         },
         modifier = modifier,
         onRelease = { wv ->
@@ -131,8 +136,13 @@ actual fun MarkdownViewer(
         }
     )
 
+    // Each new WKWebView loads the template in its factory; only reload when the template
+    // changes. Loading in a LaunchedEffect keyed on the nullable webView state would trigger a
+    // second loadHTMLString on first composition and could drop the page-finished callback.
     LaunchedEffect(template, webView) {
         val currentWebView = webView ?: return@LaunchedEffect
+        if (loadedTemplate == template) return@LaunchedEffect
+        loadedTemplate = template
         currentWebView.backgroundColor = styles.backgroundColor.toUIColor()
         currentWebView.loadHTMLString(template, baseURL = NSBundle.mainBundle.resourceURL)
     }

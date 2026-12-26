@@ -80,11 +80,13 @@ actual fun MarkdownViewer(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var wvClient by remember { mutableStateOf<WVClient?>(null) }
     var webViewKey by remember { mutableIntStateOf(0) }
+    var loadedTemplate by remember { mutableStateOf(template) }
     val renderProcessGone = remember { mutableStateOf(false) }
     val fallbackPageLoaded = remember { MutableStateFlow(false) }
     val pageLoaded by (wvClient?.pageLoaded
         ?: fallbackPageLoaded).collectAsStateWithLifecycle(false)
     var clickedImageUrl by remember { mutableStateOf<String?>(null) }
+    val baseUrl = remember { "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/" }
 
     key(webViewKey) {
         AndroidView(
@@ -132,6 +134,8 @@ actual fun MarkdownViewer(
                         },
                         "imageInterface"
                     )
+                    loadedTemplate = template
+                    loadDataWithBaseURL(baseUrl, template, "text/html", "UTF-8", null)
                 }
             },
             onReset = { deadWebView ->
@@ -148,18 +152,20 @@ actual fun MarkdownViewer(
         )
     }
 
-    LaunchedEffect(webView, template) {
+    // Every new WebView loads the template in its factory. Reload only when the template itself
+    // changes (theme, font scale, ...). Keying on webViewKey instead of the nullable webView state
+    // prevents a spurious second load on first composition: the factory sets webView during apply,
+    // so an effect keyed on webView would first run with key null (reading the new view) and then
+    // restart with key = view, issuing two consecutive loadDataWithBaseURL calls. That can swallow
+    // the second onPageFinished callback, leaving pageLoaded false and the preview blank.
+    LaunchedEffect(webViewKey, template) {
         val currentWebView = webView ?: return@LaunchedEffect
-        currentWebView.loadDataWithBaseURL(
-            "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/",
-            template,
-            "text/html",
-            "UTF-8",
-            null
-        )
+        if (loadedTemplate == template) return@LaunchedEffect
+        loadedTemplate = template
+        currentWebView.loadDataWithBaseURL(baseUrl, template, "text/html", "UTF-8", null)
     }
 
-    LaunchedEffect(pageLoaded, webView) {
+    LaunchedEffect(pageLoaded, webViewKey) {
         val currentWebView = webView ?: return@LaunchedEffect
         if (!pageLoaded) return@LaunchedEffect
         snapshotFlow { textFieldState.text }
