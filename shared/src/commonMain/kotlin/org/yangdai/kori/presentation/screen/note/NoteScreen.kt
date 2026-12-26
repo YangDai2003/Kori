@@ -150,12 +150,7 @@ fun NoteScreen(
         }
     }
 
-    var isReadView by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(editorState.isDefaultReadingView) {
-        if (editorState.isDefaultReadingView && editingState.id.isNotEmpty()) {
-            isReadView = true
-        }
-    }
+    var isReadView by rememberSaveable { mutableStateOf(viewModel.initialReadView) }
 
     var folderName by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(editingState.folderId, foldersWithNoteCounts) {

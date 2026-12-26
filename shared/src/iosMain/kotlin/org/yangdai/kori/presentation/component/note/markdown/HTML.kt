@@ -36,7 +36,7 @@ val HTMLTemplate = """
             }
             a { color: {{LINK_COLOR}}; }
             .user-del { text-decoration: line-through; }
-            p code, td code {
+            p code, li code, td code {
                 background-color: {{CODE_BACKGROUND}};
                 padding: 4px 4px 2px 4px;
                 margin: 4px;
@@ -74,36 +74,34 @@ val HTMLTemplate = """
 
             /* Alert Styles */
             .markdown-alert {
-                padding: 0;
+                padding: 8px 16px;
                 margin: 16px 0;
                 border-left: 4px solid;
             }
 
-            .markdown-alert p {
-                margin-left: 16px;
-                margin-right: 16px;
-                color: inherit; /* Changed from #444 to inherit body text color */
-            }
-
-            .markdown-alert p:first-of-type {
-                margin-top: 4px;
-                padding-top: 0;
-            }
-
-            .markdown-alert p:last-of-type {
-                margin-bottom: 0;
-                padding-bottom: 16px;
+            /* All direct children share the container's horizontal padding so the
+               title and body content are aligned at the same left edge. */
+            .markdown-alert > * {
+                margin-left: 0;
+                margin-right: 0;
             }
 
             .markdown-alert-title {
                 font-weight: 500;
                 display: flex;
                 align-items: center;
-                padding: 8px 16px;
+                margin: 0;
+                padding: 0;
+            }
+
+            .markdown-alert > :not(.markdown-alert-title) {
+                margin-top: 8px;
+                margin-bottom: 0;
             }
 
             .markdown-alert-title svg {
                 margin-right: 8px;
+                flex-shrink: 0;
             }
 
             .markdown-alert-title svg path {

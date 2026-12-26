@@ -113,12 +113,7 @@ fun TemplateScreen(
         }
     }
 
-    var isReadView by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(editorState.isDefaultReadingView) {
-        if (editorState.isDefaultReadingView && editingState.id.isNotEmpty()) {
-            isReadView = true
-        }
-    }
+    var isReadView by rememberSaveable { mutableStateOf(viewModel.initialReadView) }
 
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()

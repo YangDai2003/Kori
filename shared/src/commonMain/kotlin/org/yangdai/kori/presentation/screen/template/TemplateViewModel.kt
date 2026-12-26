@@ -56,6 +56,13 @@ class TemplateViewModel(
     val titleState = TextFieldState()
     val contentState = TextFieldState()
 
+    /**
+     * Whether an existing template should be opened directly in reading mode.
+     * New templates (empty route id, including restored unsaved templates) always open in edit mode.
+     */
+    val initialReadView: Boolean = route.id.isNotEmpty() &&
+            dataStoreRepository.getBoolean(Constants.Preferences.IS_DEFAULT_READING_VIEW)
+
     private var oNote = NoteEntity(isTemplate = true)
 
     init {

@@ -61,6 +61,13 @@ class NoteViewModel(
     val titleState = TextFieldState()
     val contentState = TextFieldState()
 
+    /**
+     * Whether an existing note should be opened directly in reading mode.
+     * New notes (empty route id, including restored unsaved notes) always open in edit mode.
+     */
+    val initialReadView: Boolean = route.id.isNotEmpty() &&
+            dataStoreRepository.getBoolean(Constants.Preferences.IS_DEFAULT_READING_VIEW)
+
     private val _uiEventChannel = Channel<UiEvent>()
     val uiEventFlow = _uiEventChannel.receiveAsFlow()
 
