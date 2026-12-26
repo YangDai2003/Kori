@@ -3,6 +3,7 @@ package org.yangdai.kori.presentation.util
 import ai.koog.prompt.llm.LLMProvider
 import knet.ai.AI
 import knet.ai.providers.LMStudio
+import knet.ai.providers.OpenAICompatible
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
@@ -75,6 +76,12 @@ object Constants {
         const val MISTRAL_BASE_URL = "mistral_base_url"
         const val MISTRAL_MODEL = "mistral_model"
 
+        const val OPENAI_COMPATIBLE_API_KEY = "openai_compatible_api_key"
+        const val OPENAI_COMPATIBLE_BASE_URL = "openai_compatible_base_url"
+        const val OPENAI_COMPATIBLE_MODEL = "openai_compatible_model"
+
+        const val CUSTOM_INSTRUCTIONS = "ai_custom_instructions"
+
         data class LLMConfig(
             val baseUrl: String,
             val model: String,
@@ -134,6 +141,12 @@ object Constants {
                         getString(LM_STUDIO_BASE_URL),
                         getString(LM_STUDIO_MODEL),
                         ""
+                    )
+
+                    OpenAICompatible -> Triple(
+                        getString(OPENAI_COMPATIBLE_BASE_URL),
+                        getString(OPENAI_COMPATIBLE_MODEL),
+                        getString(OPENAI_COMPATIBLE_API_KEY)
                     )
 
                     else -> Triple("", "", "")

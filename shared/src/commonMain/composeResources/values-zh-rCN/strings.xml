@@ -129,6 +129,8 @@
     <string name="cowriter">写作助手</string>
     <string name="cowriter_description">接入第三方人工智能模型</string>
     <string name="model">模型</string>
+    <string name="custom_instructions">自定义指令</string>
+    <string name="custom_instructions_hint">会追加到系统提示词末尾，例如：始终使用繁体中文回答。</string>
     <string name="key">密钥</string>
     <string name="test">测试</string>
     <string name="set_as_default">设为默认</string>

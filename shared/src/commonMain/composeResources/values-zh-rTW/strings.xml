@@ -129,6 +129,8 @@
     <string name="cowriter">寫作助手</string>
     <string name="cowriter_description">整合第三方人工智慧模型</string>
     <string name="model">模型</string>
+    <string name="custom_instructions">自訂指令</string>
+    <string name="custom_instructions_hint">會附加到系統提示詞末尾，例如：始終使用繁體中文回答。</string>
     <string name="key">金鑰</string>
     <string name="test">測試</string>
     <string name="set_as_default">設為預設</string>

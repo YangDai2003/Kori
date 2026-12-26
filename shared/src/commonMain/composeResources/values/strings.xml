@@ -132,6 +132,8 @@ Download and try it now:
     <string name="cowriter">Co-writer</string>
     <string name="cowriter_description">Access to third-party AI models</string>
     <string name="model">Model</string>
+    <string name="custom_instructions">Custom Instructions</string>
+    <string name="custom_instructions_hint">Appended to the system prompt, e.g. Always respond in Traditional Chinese.</string>
     <string name="key">Key</string>
     <string name="test">Test</string>
     <string name="set_as_default">Set as default</string>

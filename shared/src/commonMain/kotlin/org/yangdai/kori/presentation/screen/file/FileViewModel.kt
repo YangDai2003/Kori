@@ -206,6 +206,9 @@ class FileViewModel(
             val selection = contentState.selection
             val selectedText = contentState.text.substring(selection)
             val llmConfig = dataStoreRepository.getLLMConfig()
+            val customInstructions = dataStoreRepository.getString(
+                Constants.LLMConfig.CUSTOM_INSTRUCTIONS
+            )
             val response = AI.executePrompt(
                 lLMProvider = llmConfig.provider,
                 baseUrl = llmConfig.baseUrl,
@@ -219,11 +222,18 @@ class FileViewModel(
                     AIAssistEvent.Shorten -> AI.EventPrompt.SHORTEN + "\n" + selectedText
                     is AIAssistEvent.Generate -> event.prompt
                 },
-                systemPrompt = when (_fileEditingState.value.fileType) {
-                    NoteType.PLAIN_TEXT -> AI.SystemPrompt.PLAIN_TEXT
-                    NoteType.MARKDOWN -> AI.SystemPrompt.MARKDOWN
-                    NoteType.TODO -> AI.SystemPrompt.TODO_TXT
-                    else -> ""
+                systemPrompt = buildString {
+                    append(
+                        when (_fileEditingState.value.fileType) {
+                            NoteType.PLAIN_TEXT -> AI.SystemPrompt.PLAIN_TEXT
+                            NoteType.MARKDOWN -> AI.SystemPrompt.MARKDOWN
+                            NoteType.TODO -> AI.SystemPrompt.TODO_TXT
+                            else -> ""
+                        }
+                    )
+                    if (customInstructions.isNotBlank()) {
+                        append("\n").append(customInstructions)
+                    }
                 }
             )
             if (response is GenerationResult.Success) {

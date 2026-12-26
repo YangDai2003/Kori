@@ -17,13 +17,14 @@ import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
 import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
 import ai.koog.prompt.executor.llms.MultiLLMPromptExecutor
 import ai.koog.prompt.executor.ollama.client.OllamaClient
-import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
 import knet.ai.providers.Alibaba
 import knet.ai.providers.Anthropic
@@ -33,6 +34,8 @@ import knet.ai.providers.LMStudio
 import knet.ai.providers.Mistral
 import knet.ai.providers.Ollama
 import knet.ai.providers.OpenAI
+import knet.ai.providers.OpenAICompatible
+import knet.ai.providers.openAICompatibleCapabilities
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -218,9 +221,13 @@ object AI {
         """
     }
 
+    const val DEFAULT_LM_STUDIO_BASE_URL = "http://127.0.0.1:1234"
+    const val DEFAULT_OPENAI_COMPATIBLE_BASE_URL = "https://api.openai.com/v1"
+
     val providers = mapOf(
         LLMProvider.Google.id to LLMProvider.Google,
         LLMProvider.OpenAI.id to LLMProvider.OpenAI,
+        OpenAICompatible.id to OpenAICompatible,
         LLMProvider.Anthropic.id to LLMProvider.Anthropic,
         LLMProvider.DeepSeek.id to LLMProvider.DeepSeek,
         LLMProvider.Alibaba.id to LLMProvider.Alibaba,
@@ -244,9 +251,11 @@ object AI {
         }
 
         LLMProvider.OpenAI -> {
-            val settings =
-                if (baseUrl.isNotBlank()) OpenAIClientSettings(baseUrl = baseUrl) else OpenAIClientSettings()
-            OpenAILLMClient(apiKey, settings, factory) to OpenAI.getModel(model)
+            OpenAILLMClient(
+                apiKey,
+                openAIClientSettings(baseUrl),
+                factory
+            ) to OpenAI.getModel(model)
         }
 
         LLMProvider.Anthropic -> {
@@ -280,18 +289,15 @@ object AI {
         }
 
         LMStudio -> {
-            val settings =
-                if (baseUrl.isNotBlank()) OpenAIClientSettings(baseUrl = baseUrl) else OpenAIClientSettings()
-            val llModel = LLModel(
-                provider = LLMProvider.OpenAI,
-                id = model,
-                capabilities = listOf(
-                    LLMCapability.Schema.JSON.Basic,
-                    LLMCapability.Temperature
-                ),
-                contextLength = 4096L
+            val settings = openAIClientSettings(baseUrl.ifBlank { DEFAULT_LM_STUDIO_BASE_URL })
+            OpenAILLMClient(apiKey, settings, factory) to openAICompatibleModel(model)
+        }
+
+        OpenAICompatible -> {
+            val settings = openAIClientSettings(
+                baseUrl.ifBlank { DEFAULT_OPENAI_COMPATIBLE_BASE_URL }
             )
-            OpenAILLMClient(apiKey, settings, factory) to llModel
+            OpenAILLMClient(apiKey, settings, factory) to openAICompatibleModel(model)
         }
 
         else -> {
@@ -342,14 +348,20 @@ object AI {
         }
     }
 
-    suspend fun getAvailableModels(baseUrl: String): List<String> {
+    suspend fun getAvailableModels(baseUrl: String, apiKey: String = ""): List<String> {
+        val normalizedBaseUrl = normalizeOpenAIBaseUrl(baseUrl)
+        if (normalizedBaseUrl.isBlank()) return emptyList()
         val client = HttpClient {
             install(ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }
         }
         try {
-            val response: ModelsResponse = client.get("$baseUrl/v1/models").body()
+            val response: ModelsResponse = client.get("$normalizedBaseUrl/v1/models") {
+                if (apiKey.isNotBlank()) {
+                    header(HttpHeaders.Authorization, "Bearer $apiKey")
+                }
+            }.body()
             return response.data.map { it.id }
         } catch (e: Exception) {
             println("Error fetching models: ${e.message}")
@@ -358,4 +370,40 @@ object AI {
             client.close()
         }
     }
+
+    /**
+     * Normalizes a user-supplied OpenAI-compatible base URL:
+     * - trims whitespace and trailing slashes
+     * - removes a trailing endpoint path (`/chat/completions`, `/responses`, `/models`)
+     * - removes a trailing `/v1` because Koog appends versioned API paths itself
+     */
+    internal fun normalizeOpenAIBaseUrl(baseUrl: String): String {
+        var base = baseUrl.trim().trimEnd('/')
+        val endpointSuffixes = listOf("/chat/completions", "/responses", "/models")
+        for (suffix in endpointSuffixes) {
+            if (base.endsWith(suffix, ignoreCase = true)) {
+                base = base.dropLast(suffix.length).trimEnd('/')
+                break
+            }
+        }
+        if (base.endsWith("/v1", ignoreCase = true)) {
+            base = base.dropLast(3).trimEnd('/')
+        }
+        return base
+    }
+
+    private fun openAIClientSettings(baseUrl: String): OpenAIClientSettings {
+        val normalized = normalizeOpenAIBaseUrl(baseUrl)
+        return if (normalized.isBlank()) {
+            OpenAIClientSettings()
+        } else {
+            OpenAIClientSettings(baseUrl = normalized)
+        }
+    }
+
+    private fun openAICompatibleModel(model: String): LLModel = LLModel(
+        provider = LLMProvider.OpenAI,
+        id = model,
+        capabilities = openAICompatibleCapabilities
+    )
 }

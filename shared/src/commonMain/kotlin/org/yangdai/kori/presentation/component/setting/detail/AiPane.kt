@@ -82,9 +82,12 @@ import knet.ai.providers.LMStudio
 import knet.ai.providers.Mistral
 import knet.ai.providers.Ollama
 import knet.ai.providers.OpenAI
+import knet.ai.providers.OpenAICompatible
 import kori.shared.generated.resources.Res
 import kori.shared.generated.resources.cowriter
 import kori.shared.generated.resources.cowriter_description
+import kori.shared.generated.resources.custom_instructions
+import kori.shared.generated.resources.custom_instructions_hint
 import kori.shared.generated.resources.key
 import kori.shared.generated.resources.model
 import kori.shared.generated.resources.reset
@@ -140,6 +143,30 @@ fun AiPane(mainViewModel: MainViewModel) {
                 modifier = Modifier.fillMaxWidth().imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                var customInstructions by remember {
+                    mutableStateOf(
+                        mainViewModel.getStringValue(Constants.LLMConfig.CUSTOM_INSTRUCTIONS)
+                    )
+                }
+                OutlinedTextField(
+                    value = customInstructions,
+                    onValueChange = {
+                        customInstructions = it
+                        mainViewModel.putPreferenceValue(
+                            Constants.LLMConfig.CUSTOM_INSTRUCTIONS, it
+                        )
+                    },
+                    label = { Text(stringResource(Res.string.custom_instructions)) },
+                    placeholder = {
+                        Text(
+                            stringResource(Res.string.custom_instructions_hint),
+                            maxLines = 2
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                )
                 val pagerState =
                     rememberPagerState(AI.providers.values.indexOf(aiPaneState.llmProvider)) { AI.providers.size }
                 PrimaryScrollableTabRow(
@@ -186,6 +213,10 @@ fun AiPane(mainViewModel: MainViewModel) {
 
                             AI.providers.keys.indexOf(LLMProvider.OpenAI.id) -> {
                                 OpenAISettings(mainViewModel)
+                            }
+
+                            AI.providers.keys.indexOf(OpenAICompatible.id) -> {
+                                OpenAICompatibleSettings(mainViewModel)
                             }
 
                             AI.providers.keys.indexOf(LLMProvider.Anthropic.id) -> {
@@ -320,17 +351,16 @@ private fun ModelTextField(
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = value,
-            onValueChange = {},
-            readOnly = true,
+            onValueChange = onValueChange,
             singleLine = true,
             colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
             label = { Text(stringResource(Res.string.model)) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
         )
         ExposedDropdownMenu(
-            expanded = expanded,
+            expanded = expanded && modelOptions.isNotEmpty(),
             onDismissRequest = { expanded = false },
             containerColor = MenuDefaults.groupStandardContainerColor,
             shape = MenuDefaults.standaloneGroupShape,
@@ -357,29 +387,29 @@ private fun ModelTextField(
 private fun DynamicModelTextField(
     baseUrl: String,
     value: String,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    apiKey: String = ""
 ) {
     var expanded by remember { mutableStateOf(false) }
     var modelOptions by remember { mutableStateOf(emptyList<String>()) }
 
-    LaunchedEffect(expanded) {
+    LaunchedEffect(expanded, baseUrl, apiKey) {
         if (!expanded) return@LaunchedEffect
         withContext(Dispatchers.IO) {
-            modelOptions = AI.getAvailableModels(baseUrl)
+            modelOptions = AI.getAvailableModels(baseUrl, apiKey)
         }
     }
 
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
         OutlinedTextField(
             value = value,
-            onValueChange = {},
-            readOnly = true,
+            onValueChange = onValueChange,
             singleLine = true,
             colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
             label = { Text(stringResource(Res.string.model)) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             modifier = Modifier.fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
         )
         ExposedDropdownMenu(
             expanded = expanded,
@@ -678,7 +708,7 @@ private fun LMStudioSettings(mainViewModel: MainViewModel) {
             baseUrl = it
             mainViewModel.putPreferenceValue(Constants.LLMConfig.LM_STUDIO_BASE_URL, it)
         },
-        defaultValue = "http://127.0.0.1:1234"
+        defaultValue = AI.DEFAULT_LM_STUDIO_BASE_URL
     )
     DynamicModelTextField(
         baseUrl = baseUrl,
@@ -694,6 +724,55 @@ private fun LMStudioSettings(mainViewModel: MainViewModel) {
     )
     TestConnectionColumn(
         llmProvider = LMStudio,
+        baseUrl = baseUrl,
+        model = model
+    )
+}
+
+@Composable
+private fun OpenAICompatibleSettings(mainViewModel: MainViewModel) {
+
+    var apiKey by remember {
+        mutableStateOf(mainViewModel.getStringValue(Constants.LLMConfig.OPENAI_COMPATIBLE_API_KEY))
+    }
+    var baseUrl by remember {
+        mutableStateOf(mainViewModel.getStringValue(Constants.LLMConfig.OPENAI_COMPATIBLE_BASE_URL))
+    }
+    var model by remember {
+        mutableStateOf(mainViewModel.getStringValue(Constants.LLMConfig.OPENAI_COMPATIBLE_MODEL))
+    }
+
+    KeyTextField(
+        value = apiKey,
+        onValueChange = {
+            apiKey = it
+            mainViewModel.putPreferenceValue(Constants.LLMConfig.OPENAI_COMPATIBLE_API_KEY, it)
+        }
+    )
+    UrlTextField(
+        value = baseUrl,
+        onValueChange = {
+            baseUrl = it
+            mainViewModel.putPreferenceValue(Constants.LLMConfig.OPENAI_COMPATIBLE_BASE_URL, it)
+        },
+        defaultValue = AI.DEFAULT_OPENAI_COMPATIBLE_BASE_URL
+    )
+    DynamicModelTextField(
+        baseUrl = baseUrl,
+        apiKey = apiKey,
+        value = model,
+        onValueChange = {
+            model = it
+            mainViewModel.putPreferenceValue(Constants.LLMConfig.OPENAI_COMPATIBLE_MODEL, it)
+        }
+    )
+    LinkText(
+        text = "OpenAI API Reference",
+        url = "https://platform.openai.com/docs/api-reference/chat"
+    )
+    TestConnectionColumn(
+        llmProvider = OpenAICompatible,
+        apiKey = apiKey,
         baseUrl = baseUrl,
         model = model
     )
