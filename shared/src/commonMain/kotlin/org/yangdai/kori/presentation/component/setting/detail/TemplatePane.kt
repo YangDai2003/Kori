@@ -49,7 +49,7 @@ import kori.shared.generated.resources.you_can_also_use_time_hh_mm_to_override_t
 import kori.shared.generated.resources.your_current_syntax_looks_like_this
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.format
 import kotlinx.datetime.format.FormatStringsInDatetimeFormats
 import kotlinx.datetime.format.byUnicodePattern
@@ -85,7 +85,7 @@ fun TemplatePane(mainViewModel: MainViewModel) {
 
     LaunchedEffect(currentDateFormatter, currentTimeFormatter) {
         runCatching {
-            val today: LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault())
+            val today: LocalDate = Clock.System.todayIn(TimeZoneContext.System.currentTimeZone())
             val dateFormatter = LocalDate.Format {
                 byUnicodePattern(currentDateFormatter.ifBlank { "yyyy-MM-dd" })
             }
@@ -98,7 +98,7 @@ fun TemplatePane(mainViewModel: MainViewModel) {
 
         runCatching {
             val now = Clock.System.now()
-            val localTime = now.toLocalDateTime(TimeZone.currentSystemDefault()).time
+            val localTime = now.toLocalDateTime(TimeZoneContext.System.currentTimeZone()).time
             val timeFormatter = LocalTime.Format {
                 byUnicodePattern(currentTimeFormatter.ifBlank { "HH:mm" })
             }

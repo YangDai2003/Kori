@@ -5,7 +5,7 @@ import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.insert
 import androidx.compose.ui.text.TextRange
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.format.FormatStringsInDatetimeFormats
 import kotlinx.datetime.format.byUnicodePattern
 import kotlinx.datetime.todayIn
@@ -165,7 +165,7 @@ fun TextFieldBuffer.toggleLineStart(str: String, cursorPosition: Int = selection
     val lineEnd = text.indexOf('\n', lineStart).let { if (it != -1) it else text.length }
     val lineContent = text.substring(lineStart, lineEnd)
 
-    val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+    val today = Clock.System.todayIn(TimeZoneContext.System.currentTimeZone())
     val dateFormat = LocalDate.Format { byUnicodePattern("yyyy-MM-dd") }
     val todayStr = dateFormat.format(today)
 

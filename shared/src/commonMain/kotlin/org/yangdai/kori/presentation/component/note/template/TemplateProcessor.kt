@@ -2,7 +2,7 @@ package org.yangdai.kori.presentation.component.note.template
 
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.format
 import kotlinx.datetime.format.FormatStringsInDatetimeFormats
 import kotlinx.datetime.format.byUnicodePattern
@@ -27,7 +27,8 @@ class TemplateProcessor(
     fun process(content: String): String {
         if (content.isBlank()) return content
 
-        val localeDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+        val localeDateTime =
+            Clock.System.now().toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         val localDate = localeDateTime.date
         val localTime = localeDateTime.time
 
